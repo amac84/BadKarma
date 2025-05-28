@@ -1,0 +1,117 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.16/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.16",
+  "version": "1.0.0",
+  "id": "{{MICROSOFT_APP_ID}}",
+  "packageName": "com.treewalk.heartrecognitionsystem",
+  "developer": {
+    "name": "Treewalk",
+    "websiteUrl": "https://www.treewalk.com",
+    "privacyUrl": "https://www.treewalk.com/privacy",
+    "termsOfUseUrl": "https://www.treewalk.com/termsofuse"
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "name": {
+    "short": "Treewalk Hearts",
+    "full": "Treewalk ❤️ Recognition System"
+  },
+  "description": {
+    "short": "Recognize colleagues with ❤️ points.",
+    "full": "A lightweight, cost-effective, and functional employee recognition system for Microsoft Teams. Give and track kudos (❤️ points), assign values, and view leaderboards."
+  },
+  "accentColor": "#FFFFFF",
+  "bots": [
+    {
+      "botId": "{{BOT_ID}}",
+      "scopes": [
+        "team",
+        "groupchat",
+        "personal"
+      ],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": [
+            "team",
+            "groupchat"
+          ],
+          "commands": [
+            {
+              "title": "Give Heart",
+              "description": "Give a ❤️ point e.g., @BotName @user ++ for [reason] #value"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "configurableTabs": [
+    {
+      "configurationUrl": "https://{{HOSTNAME}}/config",
+      "canUpdateConfiguration": true,
+      "scopes": [
+        "team",
+        "groupchat"
+      ],
+      "context": [
+        "channelTab",
+        "privateChatTab",
+        "meetingChatTab",
+        "meetingDetailsTab"
+      ]
+    }
+  ],
+  "staticTabs": [
+    {
+      "entityId": "feed",
+      "name": "Feed",
+      "contentUrl": "https://{{HOSTNAME}}/tabs/feed",
+      "websiteUrl": "https://{{HOSTNAME}}/tabs/feed",
+      "scopes": [
+        "personal"
+      ]
+    },
+    {
+      "entityId": "leaderboard",
+      "name": "Leaderboard",
+      "contentUrl": "https://{{HOSTNAME}}/tabs/leaderboard",
+      "websiteUrl": "https://{{HOSTNAME}}/tabs/leaderboard",
+      "scopes": [
+        "personal"
+      ]
+    },
+    {
+      "entityId": "reports",
+      "name": "Reports",
+      "contentUrl": "https://{{HOSTNAME}}/tabs/reports",
+      "websiteUrl": "https://{{HOSTNAME}}/tabs/reports",
+      "scopes": [
+        "personal"
+      ]
+    },
+    {
+      "entityId": "settings",
+      "name": "Settings",
+      "contentUrl": "https://{{HOSTNAME}}/tabs/settings",
+      "websiteUrl": "https://{{HOSTNAME}}/tabs/settings",
+      "scopes": [
+        "personal"
+      ]
+    }
+  ],
+  "permissions": [
+    "identity",
+    "messageTeamMembers"
+  ],
+  "validDomains": [
+    "{{HOSTNAME}}"
+  ],
+  "webApplicationInfo": {
+    "id": "{{MICROSOFT_APP_ID}}",
+    "resource": "api://{{HOSTNAME}}/{{MICROSOFT_APP_ID}}"
+  }
+} 

@@ -1,0 +1,7 @@
+fastapi>=0.100.0
+uvicorn[standard]>=0.20.0
+sqlalchemy>=2.0.0
+psycopg2-binary>=2.9.0 # For synchronous connections or if still needed for Azure SQL direct dialect
+python-dotenv>=1.0.0
+asyncpg>=0.27.0 # For async PostgreSQL connections with SQLAlchemy
+pydantic[email]>=2.0.0 # Ensures EmailStr validation is included 
