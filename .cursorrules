@@ -1,0 +1,105 @@
+# Cursor Rules for Treewalk ❤️ Recognition System
+
+## Virtual Environments & Package Management
+
+### Python Dependencies - CRITICAL
+- **ALWAYS use the virtual environment**: All Python package installations must use the project's virtual environment (`venv/`)
+- **NEVER install Python packages globally** unless explicitly required by the development tool itself
+- **MANDATORY activation check**: Before ANY Python work, ensure virtual environment is activated
+- **Visual confirmation**: Command prompt should show `(venv)` prefix
+- **Commands to use**:
+  - Windows: `venv\Scripts\activate` then `pip install package_name`
+  - Unix/Mac: `source venv/bin/activate` then `pip install package_name`
+- **Update requirements**: After installing new packages, update `requirements.txt` with `pip freeze > requirements.txt`
+
+### PowerShell Syntax (Windows)
+- **No && operator**: PowerShell doesn't support `&&` for command chaining
+- **Use semicolons**: `cd frontend; npm run dev` 
+- **Or separate commands**: Run commands individually
+- **Correct examples**:
+  ```powershell
+  # ✅ Correct
+  cd frontend
+  npm run dev
+  
+  # ✅ Also correct  
+  cd frontend; npm run dev
+  
+  # ❌ Wrong
+  cd frontend && npm run dev
+  ```
+
+### Node.js Dependencies
+- **Use local project installations**: npm/yarn packages should be installed locally to the project (`node_modules/`)
+- **Avoid global installations** unless the tool is meant to be a global CLI utility
+- **Use project scripts**: Prefer `npm run <script>` over globally installed tools
+- **Lock file integrity**: Always commit `package-lock.json` or `yarn.lock`
+
+### Database Tools
+- **Local PostgreSQL**: Use local PostgreSQL instance for development
+- **Required dependencies**: Ensure `asyncpg` is installed for async PostgreSQL support
+- **No global database modifications**: All schema changes should be version controlled and migrated
+
+## Development Environment Setup
+
+### Required Activations Before Development
+```bash
+# 1. ALWAYS activate Python virtual environment FIRST
+venv\Scripts\activate  # Windows
+# source venv/bin/activate  # Unix/Mac
+
+# 2. Verify activation (MUST show (venv) in prompt)
+python --version
+pip --version
+
+# 3. Navigate to frontend for React development (separate command)
+cd frontend
+npm run dev
+```
+
+### Prohibited Commands
+- `pip install <package>` (without venv activation)
+- `npm install -g <package>` (unless specifically needed as global CLI tool)
+- `cd frontend && npm run dev` (PowerShell syntax error)
+- Direct database installations outside of containerized solutions
+
+### Exception Cases (Global installations allowed)
+- Development tools that need to be globally available: `npm`, `yarn`, `git`, `docker`
+- System-level utilities: `postgres`, `redis` (if not using containers)
+- Code editors and IDEs: `code`, `cursor`
+
+## Project Structure Requirements
+- Keep all Python dependencies in `venv/`
+- Keep all Node dependencies in `frontend/node_modules/`
+- Use relative imports within the project
+- Never commit `venv/` or `node_modules/` directories
+
+## Commands to Double-Check Environment
+Before installing anything:
+```bash
+# Check if in virtual environment (MUST show path)
+echo $VIRTUAL_ENV  # Should show path to venv
+
+# Check Python location (should be in venv)
+which python  # Unix/Mac
+where python  # Windows
+
+# Check pip location (should be in venv) 
+which pip     # Unix/Mac
+where pip     # Windows
+
+# Verify venv is active (should show (venv) prefix)
+# Command prompt should look like: (venv) PS C:\path\to\project>
+```
+
+## Startup Sequence (MANDATORY)
+1. **Activate venv**: `venv\Scripts\activate`
+2. **Verify activation**: Check for `(venv)` prefix
+3. **Start backend**: `python -m uvicorn backend.main:app --reload`
+4. **Start frontend** (new terminal): `cd frontend` then `npm run dev`
+
+## Common Errors to Avoid
+- ❌ `ModuleNotFoundError: No module named 'asyncpg'` → Install in venv
+- ❌ `The token '&&' is not a valid statement separator` → Use PowerShell syntax
+- ❌ Installing packages without venv → Always activate first
+- ❌ Missing dependencies → Run `pip install -r requirements.txt` in venv 
