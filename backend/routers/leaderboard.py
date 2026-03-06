@@ -1,14 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, and_, or_
+from sqlalchemy import func, and_
 from sqlalchemy.future import select
-from typing import List, Optional, Literal
-from datetime import datetime, timedelta
-import calendar
+from typing import Literal
+from datetime import datetime, timezone
 
 from backend.database import get_db
 from backend import models
 from backend.crud import users as crud_users
+from backend.utils.timeframes import Timeframe, get_date_range
 
 router = APIRouter(
     prefix="/leaderboard",
@@ -16,31 +16,8 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
-TimeframeType = Literal["1w", "4w", "QTD", "YTD", "all"]
+TimeframeType = Timeframe
 HeartType = Literal["received", "given"]
-
-def get_date_range(timeframe: TimeframeType) -> Optional[tuple[datetime, datetime]]:
-    """Calculate start and end dates for the given timeframe."""
-    now = datetime.utcnow()
-    
-    if timeframe == "all":
-        return None  # No date filtering
-    elif timeframe == "1w":
-        start_date = now - timedelta(weeks=1)
-    elif timeframe == "4w":
-        start_date = now - timedelta(weeks=4)
-    elif timeframe == "QTD":
-        # Quarter to date
-        current_quarter = (now.month - 1) // 3 + 1
-        quarter_start_month = (current_quarter - 1) * 3 + 1
-        start_date = datetime(now.year, quarter_start_month, 1)
-    elif timeframe == "YTD":
-        # Year to date
-        start_date = datetime(now.year, 1, 1)
-    else:
-        raise ValueError(f"Invalid timeframe: {timeframe}")
-    
-    return start_date, now
 
 @router.get("/")
 async def get_leaderboard(
@@ -63,6 +40,7 @@ async def get_leaderboard(
         # Build the query based on heart type
         if heart_type == "received":
             # Count hearts received by each user
+            join_condition = models.User.id == models.HeartRecord.recipient_id
             query = select(
                 models.User.id,
                 models.User.name,
@@ -72,11 +50,10 @@ async def get_leaderboard(
                 func.count(models.HeartRecord.id).label("heart_count")
             ).select_from(
                 models.User
-            ).outerjoin(
-                models.HeartRecord, models.User.id == models.HeartRecord.recipient_id
             )
         else:  # given
             # Count hearts given by each user
+            join_condition = models.User.id == models.HeartRecord.giver_id
             query = select(
                 models.User.id,
                 models.User.name,
@@ -86,22 +63,17 @@ async def get_leaderboard(
                 func.count(models.HeartRecord.id).label("heart_count")
             ).select_from(
                 models.User
-            ).outerjoin(
-                models.HeartRecord, models.User.id == models.HeartRecord.giver_id
             )
         
-        # Add date filtering if specified
         if date_range:
             start_date, end_date = date_range
-            query = query.where(
-                or_(
-                    models.HeartRecord.timestamp.is_(None),  # Include users with no hearts
-                    and_(
-                        models.HeartRecord.timestamp >= start_date,
-                        models.HeartRecord.timestamp <= end_date
-                    )
-                )
+            join_condition = and_(
+                join_condition,
+                models.HeartRecord.timestamp >= start_date,
+                models.HeartRecord.timestamp <= end_date,
             )
+
+        query = query.outerjoin(models.HeartRecord, join_condition)
         
         # Group by user and order by heart count
         query = query.group_by(
@@ -138,7 +110,7 @@ async def get_leaderboard(
             "heart_type": heart_type,
             "total_users": len(leaderboard),
             "leaderboard": leaderboard,
-            "generated_at": datetime.utcnow().isoformat()
+            "generated_at": datetime.now(timezone.utc).isoformat()
         }
         
     except Exception as e:
@@ -154,34 +126,26 @@ async def get_leaderboard_summary(
     """
     try:
         date_range = get_date_range(timeframe)
-        
-        # Base query for heart records
-        heart_query = select(models.HeartRecord)
-        
-        # Add date filtering if specified
+        date_filters = []
         if date_range:
             start_date, end_date = date_range
-            heart_query = heart_query.where(
-                and_(
-                    models.HeartRecord.timestamp >= start_date,
-                    models.HeartRecord.timestamp <= end_date
-                )
-            )
-        
+            date_filters = [
+                models.HeartRecord.timestamp >= start_date,
+                models.HeartRecord.timestamp <= end_date,
+            ]
+
         # Get total hearts
-        total_hearts_result = await db.execute(
-            select(func.count(models.HeartRecord.id)).select_from(heart_query.subquery())
-        )
+        total_hearts_result = await db.execute(select(func.count(models.HeartRecord.id)).where(*date_filters))
         total_hearts = total_hearts_result.scalar()
         
         # Get unique givers and recipients
         unique_givers_result = await db.execute(
-            select(func.count(func.distinct(models.HeartRecord.giver_id))).select_from(heart_query.subquery())
+            select(func.count(func.distinct(models.HeartRecord.giver_id))).where(*date_filters)
         )
         unique_givers = unique_givers_result.scalar()
         
         unique_recipients_result = await db.execute(
-            select(func.count(func.distinct(models.HeartRecord.recipient_id))).select_from(heart_query.subquery())
+            select(func.count(func.distinct(models.HeartRecord.recipient_id))).where(*date_filters)
         )
         unique_recipients = unique_recipients_result.scalar()
         
@@ -191,14 +155,8 @@ async def get_leaderboard_summary(
             func.count(models.HeartRecord.id).label("count")
         )
         
-        if date_range:
-            start_date, end_date = date_range
-            value_distribution_query = value_distribution_query.where(
-                and_(
-                    models.HeartRecord.timestamp >= start_date,
-                    models.HeartRecord.timestamp <= end_date
-                )
-            )
+        if date_filters:
+            value_distribution_query = value_distribution_query.where(*date_filters)
         
         value_distribution_query = value_distribution_query.group_by(models.HeartRecord.value)
         value_result = await db.execute(value_distribution_query)
@@ -217,7 +175,7 @@ async def get_leaderboard_summary(
                 "start_date": date_range[0].isoformat() if date_range else None,
                 "end_date": date_range[1].isoformat() if date_range else None
             },
-            "generated_at": datetime.utcnow().isoformat()
+            "generated_at": datetime.now(timezone.utc).isoformat()
         }
         
     except Exception as e:
@@ -272,7 +230,7 @@ async def get_user_leaderboard_position(
             "heart_type": heart_type,
             "user_position": user_position,
             "total_users_in_leaderboard": leaderboard_response["total_users"],
-            "generated_at": datetime.utcnow().isoformat()
+            "generated_at": datetime.now(timezone.utc).isoformat()
         }
         
     except HTTPException:

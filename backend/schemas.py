@@ -1,13 +1,11 @@
-from pydantic import BaseModel, EmailStr, ConfigDict, field_validator
-from typing import Optional, List
+from __future__ import annotations
+
+from pydantic import BaseModel, EmailStr, ConfigDict, Field, field_validator
+from typing import Optional
 from datetime import datetime
 
 # Import the Enum for use in HeartRecord schemas
 from backend.models import ValueEnum
-
-# Forward declaration for circular dependencies between User and HeartRecord
-class HeartRecord(BaseModel): # Basic forward declaration
-    pass 
 
 # User Schemas
 class UserBase(BaseModel):
@@ -33,8 +31,8 @@ class UserSimple(UserBase): # For simpler response, e.g., after creation
 
 class UserInDBBase(UserBase):
     id: int
-    hearts_given: List[HeartRecord] = [] 
-    hearts_received: List[HeartRecord] = []
+    hearts_given: list["HeartRecord"] = Field(default_factory=list)
+    hearts_received: list["HeartRecord"] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -75,8 +73,6 @@ class HeartRecord(HeartRecordBase): # This overwrites the forward declaration
 
     model_config = ConfigDict(from_attributes=True)
 
-# Update User's List types to use the now fully defined HeartRecord
-UserInDBBase.model_fields['hearts_given'].rebuild_annotation()
-UserInDBBase.model_fields['hearts_received'].rebuild_annotation()
+UserInDBBase.model_rebuild()
 
 # Value Schemas are no longer needed as Values are a fixed Enum. 

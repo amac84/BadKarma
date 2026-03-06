@@ -1,16 +1,16 @@
-from fastapi import APIRouter, Depends, Query, HTTPException
+from datetime import date, datetime, timedelta, timezone
+import csv
+import io
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, case
-from typing import Optional, List, Dict
-from datetime import datetime, timedelta, date, timezone
+from sqlalchemy import func, select
+
 from backend.database import get_db
 from backend.models import User, HeartRecord, ValueEnum
 from backend.crud.users import get_users
-from backend.crud.heart_records import get_heart_records
-from backend.schemas import UserBase
-import csv
-import io
-from fastapi.responses import StreamingResponse
+from backend.utils.timeframes import TIMEFRAME_REGEX, Timeframe, get_date_range
 
 router = APIRouter(
     prefix="/reports",
@@ -20,30 +20,20 @@ router = APIRouter(
 
 @router.get("/engagement")
 async def get_engagement_metrics(
-    timeframe: str = Query("4w", pattern="^(1w|4w|QTD|YTD|all)$"),
+    timeframe: Timeframe = Query("4w", pattern=TIMEFRAME_REGEX),
     db: AsyncSession = Depends(get_db)
 ):
     """Get engagement overview metrics"""
-    
-    # Calculate date range
-    end_date = datetime.now(timezone.utc)
-    if timeframe == "1w":
-        start_date = end_date - timedelta(weeks=1)
-    elif timeframe == "4w":
-        start_date = end_date - timedelta(weeks=4)
-    elif timeframe == "QTD":
-        current_quarter = (end_date.month - 1) // 3
-        start_date = datetime(end_date.year, current_quarter * 3 + 1, 1, tzinfo=timezone.utc)
-    elif timeframe == "YTD":
-        start_date = datetime(end_date.year, 1, 1, tzinfo=timezone.utc)
-    else:  # all
-        start_date = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    date_range = get_date_range(timeframe, now=now)
+    start_date_for_response = date_range[0] if date_range else datetime(2000, 1, 1, tzinfo=timezone.utc)
     
     # Get active users count (users who gave or received hearts)
     active_givers_query = select(HeartRecord.giver_id).distinct()
     active_receivers_query = select(HeartRecord.recipient_id).distinct()
     
-    if timeframe != "all":
+    if date_range:
+        start_date, _ = date_range
         active_givers_query = active_givers_query.where(HeartRecord.timestamp >= start_date)
         active_receivers_query = active_receivers_query.where(HeartRecord.timestamp >= start_date)
     
@@ -56,7 +46,8 @@ async def get_engagement_metrics(
     
     # Get total hearts granted
     total_hearts_query = select(func.count(HeartRecord.id))
-    if timeframe != "all":
+    if date_range:
+        start_date, _ = date_range
         total_hearts_query = total_hearts_query.where(HeartRecord.timestamp >= start_date)
     
     total_hearts_result = await db.execute(total_hearts_query)
@@ -72,37 +63,28 @@ async def get_engagement_metrics(
         "total_hearts_granted": total_hearts,
         "engagement_rate": round((len(active_user_ids) / total_users * 100) if total_users > 0 else 0, 1),
         "timeframe": timeframe,
-        "start_date": start_date.isoformat(),
-        "end_date": end_date.isoformat()
+        "start_date": start_date_for_response.isoformat(),
+        "end_date": now.isoformat()
     }
 
 @router.get("/time-series")
 async def get_time_series_activity(
-    timeframe: str = Query("4w", pattern="^(1w|4w|QTD|YTD|all)$"),
+    timeframe: Timeframe = Query("4w", pattern=TIMEFRAME_REGEX),
     interval: str = Query("day", pattern="^(day|week|month)$"),
     db: AsyncSession = Depends(get_db)
 ):
     """Get time series activity data"""
-    
-    # Calculate date range
-    end_date = datetime.now(timezone.utc)
-    if timeframe == "1w":
-        start_date = end_date - timedelta(weeks=1)
-    elif timeframe == "4w":
-        start_date = end_date - timedelta(weeks=4)
-    elif timeframe == "QTD":
-        current_quarter = (end_date.month - 1) // 3
-        start_date = datetime(end_date.year, current_quarter * 3 + 1, 1, tzinfo=timezone.utc)
-    elif timeframe == "YTD":
-        start_date = datetime(end_date.year, 1, 1, tzinfo=timezone.utc)
-    else:  # all
-        start_date = datetime(2020, 1, 1, tzinfo=timezone.utc)
-    
-    # Query hearts with timestamp grouping
+    now = datetime.now(timezone.utc)
+    date_range = get_date_range(timeframe, now=now)
+    start_date_for_response = date_range[0] if date_range else datetime(2020, 1, 1, tzinfo=timezone.utc)
+
     query = select(
         HeartRecord.timestamp,
         HeartRecord.id
-    ).where(HeartRecord.timestamp >= start_date).order_by(HeartRecord.timestamp)
+    ).order_by(HeartRecord.timestamp)
+    if date_range:
+        start_date, _ = date_range
+        query = query.where(HeartRecord.timestamp >= start_date)
     
     results = await db.execute(query)
     hearts = results.all()
@@ -135,30 +117,19 @@ async def get_time_series_activity(
         "time_series": time_series,
         "interval": interval,
         "timeframe": timeframe,
-        "start_date": start_date.isoformat(),
-        "end_date": end_date.isoformat()
+        "start_date": start_date_for_response.isoformat(),
+        "end_date": now.isoformat()
     }
 
 @router.get("/value-distribution")
 async def get_value_distribution(
-    timeframe: str = Query("4w", pattern="^(1w|4w|QTD|YTD|all)$"),
+    timeframe: Timeframe = Query("4w", pattern=TIMEFRAME_REGEX),
     db: AsyncSession = Depends(get_db)
 ):
     """Get distribution of hearts by value"""
-    
-    # Calculate date range
-    end_date = datetime.now(timezone.utc)
-    if timeframe == "1w":
-        start_date = end_date - timedelta(weeks=1)
-    elif timeframe == "4w":
-        start_date = end_date - timedelta(weeks=4)
-    elif timeframe == "QTD":
-        current_quarter = (end_date.month - 1) // 3
-        start_date = datetime(end_date.year, current_quarter * 3 + 1, 1, tzinfo=timezone.utc)
-    elif timeframe == "YTD":
-        start_date = datetime(end_date.year, 1, 1, tzinfo=timezone.utc)
-    else:  # all
-        start_date = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    date_range = get_date_range(timeframe, now=now)
+    start_date_for_response = date_range[0] if date_range else datetime(2000, 1, 1, tzinfo=timezone.utc)
     
     # Query value counts
     query = select(
@@ -166,7 +137,8 @@ async def get_value_distribution(
         func.count(HeartRecord.id).label("count")
     )
     
-    if timeframe != "all":
+    if date_range:
+        start_date, _ = date_range
         query = query.where(HeartRecord.timestamp >= start_date)
     
     query = query.group_by(HeartRecord.value)
@@ -199,8 +171,8 @@ async def get_value_distribution(
         "distribution": distribution_with_percentage,
         "total": total,
         "timeframe": timeframe,
-        "start_date": start_date.isoformat(),
-        "end_date": end_date.isoformat()
+        "start_date": start_date_for_response.isoformat(),
+        "end_date": now.isoformat()
     }
 
 @router.get("/team-profiles")
