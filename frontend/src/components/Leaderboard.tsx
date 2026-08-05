@@ -77,7 +77,9 @@ const Leaderboard: React.FC = () => {
     switch (timeframe) {
       case '1w': return 'Last Week';
       case '4w': return 'Last 4 Weeks';
+      case 'QTD':
       case 'qtd': return 'This Quarter';
+      case 'YTD':
       case 'ytd': return 'This Year';
       case 'all': return 'All Time';
       default: return timeframe;
@@ -144,8 +146,8 @@ const Leaderboard: React.FC = () => {
           >
             <Option value="1w">Last Week</Option>
             <Option value="4w">Last 4 Weeks</Option>
-            <Option value="qtd">This Quarter</Option>
-            <Option value="ytd">This Year</Option>
+            <Option value="QTD">This Quarter</Option>
+            <Option value="YTD">This Year</Option>
             <Option value="all">All Time</Option>
           </Dropdown>
 

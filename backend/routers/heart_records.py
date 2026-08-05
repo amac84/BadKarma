@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
 
-from backend import schemas, models # Import models for type hinting if needed for response_model details
+from backend import schemas
 from backend.crud import heart_records as crud_heart_records
-from backend.crud import users as crud_users # To check if users exist
+from backend.crud import users as crud_users
 from backend.database import get_db
 
 router = APIRouter(
@@ -38,14 +38,8 @@ async def read_all_heart_records(skip: int = 0, limit: int = 100, db: AsyncSessi
     heart_records_list = await crud_heart_records.get_all_heart_records(db, skip=skip, limit=limit)
     return heart_records_list
 
-@router.get("/{heart_record_id}", response_model=schemas.HeartRecord)
-async def read_heart_record_by_id(heart_record_id: int, db: AsyncSession = Depends(get_db)):
-    db_heart_record = await crud_heart_records.get_heart_record(db, heart_record_id=heart_record_id)
-    if db_heart_record is None:
-        raise HTTPException(status_code=404, detail="Heart record not found")
-    return db_heart_record
-
-# Endpoint to get heart records for a specific user (either given or received)
+# Static path segments must be registered before dynamic "/{heart_record_id}"
+# or requests like /hearts/user/1 are incorrectly captured as IDs.
 @router.get("/user/{user_id}", response_model=List[schemas.HeartRecord])
 async def read_user_heart_records(
     user_id: int, 
@@ -58,13 +52,17 @@ async def read_user_heart_records(
         raise HTTPException(status_code=404, detail=f"User with id {user_id} not found")
 
     if received is None:
-        # If 'received' is not specified, perhaps return all records involving the user (both given and received)
-        # This would require a modification in the CRUD function or a new one.
-        # For now, let's stick to the PRD's "Toggle: Received vs. Granted ❤️" for leaderboards/feeds.
-        # This endpoint can be more specific for now.
         raise HTTPException(status_code=400, detail="Query parameter 'received' (true or false) is required")
 
     heart_records_list = await crud_heart_records.get_heart_records(
         db, user_id=user_id, received=received, skip=skip, limit=limit
     )
-    return heart_records_list 
+    return heart_records_list
+
+
+@router.get("/{heart_record_id}", response_model=schemas.HeartRecord)
+async def read_heart_record_by_id(heart_record_id: int, db: AsyncSession = Depends(get_db)):
+    db_heart_record = await crud_heart_records.get_heart_record(db, heart_record_id=heart_record_id)
+    if db_heart_record is None:
+        raise HTTPException(status_code=404, detail="Heart record not found")
+    return db_heart_record 

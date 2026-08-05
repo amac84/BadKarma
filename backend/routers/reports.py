@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from backend.database import get_db
 from backend.models import User, HeartRecord, ValueEnum
 from backend.crud.users import get_users
-from backend.utils.timeframes import TIMEFRAME_REGEX, Timeframe, get_date_range
+from backend.utils.timeframes import TIMEFRAME_REGEX, get_date_range, normalize_timeframe
 
 router = APIRouter(
     prefix="/reports",
@@ -20,10 +20,11 @@ router = APIRouter(
 
 @router.get("/engagement")
 async def get_engagement_metrics(
-    timeframe: Timeframe = Query("4w", pattern=TIMEFRAME_REGEX),
+    timeframe: str = Query("4w", pattern=TIMEFRAME_REGEX),
     db: AsyncSession = Depends(get_db)
 ):
     """Get engagement overview metrics"""
+    timeframe = normalize_timeframe(timeframe)
     now = datetime.now(timezone.utc)
     date_range = get_date_range(timeframe, now=now)
     start_date_for_response = date_range[0] if date_range else datetime(2000, 1, 1, tzinfo=timezone.utc)
@@ -69,11 +70,12 @@ async def get_engagement_metrics(
 
 @router.get("/time-series")
 async def get_time_series_activity(
-    timeframe: Timeframe = Query("4w", pattern=TIMEFRAME_REGEX),
+    timeframe: str = Query("4w", pattern=TIMEFRAME_REGEX),
     interval: str = Query("day", pattern="^(day|week|month)$"),
     db: AsyncSession = Depends(get_db)
 ):
     """Get time series activity data"""
+    timeframe = normalize_timeframe(timeframe)
     now = datetime.now(timezone.utc)
     date_range = get_date_range(timeframe, now=now)
     start_date_for_response = date_range[0] if date_range else datetime(2020, 1, 1, tzinfo=timezone.utc)
@@ -123,10 +125,11 @@ async def get_time_series_activity(
 
 @router.get("/value-distribution")
 async def get_value_distribution(
-    timeframe: Timeframe = Query("4w", pattern=TIMEFRAME_REGEX),
+    timeframe: str = Query("4w", pattern=TIMEFRAME_REGEX),
     db: AsyncSession = Depends(get_db)
 ):
     """Get distribution of hearts by value"""
+    timeframe = normalize_timeframe(timeframe)
     now = datetime.now(timezone.utc)
     date_range = get_date_range(timeframe, now=now)
     start_date_for_response = date_range[0] if date_range else datetime(2000, 1, 1, tzinfo=timezone.utc)
@@ -210,7 +213,15 @@ async def get_team_profiles(
         
         last_activity_result = await db.execute(last_activity_query)
         last_activity = last_activity_result.scalar()
-        
+
+        presence = "inactive"
+        if last_activity is not None:
+            activity_ts = last_activity
+            if activity_ts.tzinfo is None:
+                activity_ts = activity_ts.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - activity_ts).days < 30:
+                presence = "active"
+
         profiles.append({
             "id": user.id,
             "name": user.name,
@@ -222,7 +233,7 @@ async def get_team_profiles(
             "hearts_received": received_count,
             "hearts_given": given_count,
             "last_activity": last_activity.isoformat() if last_activity else None,
-            "presence": "active" if last_activity and (datetime.now(timezone.utc) - last_activity).days < 30 else "inactive"
+            "presence": presence
         })
     
     return {

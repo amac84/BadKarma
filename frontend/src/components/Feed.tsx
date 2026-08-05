@@ -97,11 +97,13 @@ const Feed: React.FC = () => {
         case '4w':
           if (daysDiff > 28) return false;
           break;
+        case 'QTD':
         case 'qtd':
           const currentQuarter = Math.floor(now.getMonth() / 3);
           const heartQuarter = Math.floor(heartDate.getMonth() / 3);
           if (heartDate.getFullYear() !== now.getFullYear() || heartQuarter !== currentQuarter) return false;
           break;
+        case 'YTD':
         case 'ytd':
           if (heartDate.getFullYear() !== now.getFullYear()) return false;
           break;
@@ -179,8 +181,8 @@ const Feed: React.FC = () => {
             <Option value="all">All Time</Option>
             <Option value="1w">Last Week</Option>
             <Option value="4w">Last 4 Weeks</Option>
-            <Option value="qtd">This Quarter</Option>
-            <Option value="ytd">This Year</Option>
+            <Option value="QTD">This Quarter</Option>
+            <Option value="YTD">This Year</Option>
           </Dropdown>
 
           <Dropdown 

@@ -1,14 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, and_
-from sqlalchemy.future import select
+from sqlalchemy import func, and_, select
 from typing import Literal
 from datetime import datetime, timezone
 
 from backend.database import get_db
 from backend import models
 from backend.crud import users as crud_users
-from backend.utils.timeframes import Timeframe, get_date_range
+from backend.utils.timeframes import TIMEFRAME_REGEX, get_date_range, normalize_timeframe
 
 router = APIRouter(
     prefix="/leaderboard",
@@ -16,14 +15,14 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
-TimeframeType = Timeframe
 HeartType = Literal["received", "given"]
+
 
 @router.get("/")
 async def get_leaderboard(
-    timeframe: TimeframeType = Query("4w", description="Time period for leaderboard"),
+    timeframe: str = Query("4w", pattern=TIMEFRAME_REGEX, description="Time period for leaderboard"),
     heart_type: HeartType = Query("received", description="Type of hearts to count"),
-    limit: int = Query(10, description="Number of top users to return"),
+    limit: int = Query(10, ge=1, le=1000, description="Number of top users to return"),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -34,37 +33,23 @@ async def get_leaderboard(
     - **limit**: Number of top users to return (default 10)
     """
     try:
-        # Get date range for filtering
+        timeframe = normalize_timeframe(timeframe)
         date_range = get_date_range(timeframe)
-        
-        # Build the query based on heart type
+
         if heart_type == "received":
-            # Count hearts received by each user
             join_condition = models.User.id == models.HeartRecord.recipient_id
-            query = select(
-                models.User.id,
-                models.User.name,
-                models.User.email,
-                models.User.team,
-                models.User.role,
-                func.count(models.HeartRecord.id).label("heart_count")
-            ).select_from(
-                models.User
-            )
-        else:  # given
-            # Count hearts given by each user
+        else:
             join_condition = models.User.id == models.HeartRecord.giver_id
-            query = select(
-                models.User.id,
-                models.User.name,
-                models.User.email,
-                models.User.team,
-                models.User.role,
-                func.count(models.HeartRecord.id).label("heart_count")
-            ).select_from(
-                models.User
-            )
-        
+
+        query = select(
+            models.User.id,
+            models.User.name,
+            models.User.email,
+            models.User.team,
+            models.User.role,
+            func.count(models.HeartRecord.id).label("heart_count")
+        ).select_from(models.User)
+
         if date_range:
             start_date, end_date = date_range
             join_condition = and_(
@@ -73,10 +58,7 @@ async def get_leaderboard(
                 models.HeartRecord.timestamp <= end_date,
             )
 
-        query = query.outerjoin(models.HeartRecord, join_condition)
-        
-        # Group by user and order by heart count
-        query = query.group_by(
+        query = query.outerjoin(models.HeartRecord, join_condition).group_by(
             models.User.id,
             models.User.name,
             models.User.email,
@@ -84,17 +66,14 @@ async def get_leaderboard(
             models.User.role
         ).order_by(
             func.count(models.HeartRecord.id).desc(),
-            models.User.name  # Secondary sort by name for ties
+            models.User.name
         ).limit(limit)
-        
-        # Execute query
+
         result = await db.execute(query)
         leaderboard_data = result.all()
-        
-        # Format response
-        leaderboard = []
-        for rank, row in enumerate(leaderboard_data, 1):
-            leaderboard.append({
+
+        leaderboard = [
+            {
                 "rank": rank,
                 "user_id": row.id,
                 "name": row.name,
@@ -102,29 +81,35 @@ async def get_leaderboard(
                 "team": row.team,
                 "role": row.role,
                 "heart_count": row.heart_count,
-                "heart_type": heart_type
-            })
-        
+                "heart_type": heart_type,
+            }
+            for rank, row in enumerate(leaderboard_data, 1)
+        ]
+
         return {
             "timeframe": timeframe,
             "heart_type": heart_type,
             "total_users": len(leaderboard),
             "leaderboard": leaderboard,
-            "generated_at": datetime.now(timezone.utc).isoformat()
+            "generated_at": datetime.now(timezone.utc).isoformat(),
         }
-        
+
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating leaderboard: {str(e)}")
 
+
 @router.get("/summary")
 async def get_leaderboard_summary(
-    timeframe: TimeframeType = Query("4w", description="Time period for summary"),
+    timeframe: str = Query("4w", pattern=TIMEFRAME_REGEX, description="Time period for summary"),
     db: AsyncSession = Depends(get_db)
 ):
     """
     Get summary statistics for the leaderboard period.
     """
     try:
+        timeframe = normalize_timeframe(timeframe)
         date_range = get_date_range(timeframe)
         date_filters = []
         if date_range:
@@ -134,57 +119,64 @@ async def get_leaderboard_summary(
                 models.HeartRecord.timestamp <= end_date,
             ]
 
-        # Get total hearts
-        total_hearts_result = await db.execute(select(func.count(models.HeartRecord.id)).where(*date_filters))
-        total_hearts = total_hearts_result.scalar()
-        
-        # Get unique givers and recipients
-        unique_givers_result = await db.execute(
-            select(func.count(func.distinct(models.HeartRecord.giver_id))).where(*date_filters)
+        total_hearts_query = select(func.count(models.HeartRecord.id))
+        unique_givers_query = select(func.count(func.distinct(models.HeartRecord.giver_id)))
+        unique_recipients_query = select(func.count(func.distinct(models.HeartRecord.recipient_id)))
+
+        givers_subq = select(models.HeartRecord.giver_id.label("user_id"))
+        recipients_subq = select(models.HeartRecord.recipient_id.label("user_id"))
+        if date_filters:
+            total_hearts_query = total_hearts_query.where(*date_filters)
+            unique_givers_query = unique_givers_query.where(*date_filters)
+            unique_recipients_query = unique_recipients_query.where(*date_filters)
+            givers_subq = givers_subq.where(*date_filters)
+            recipients_subq = recipients_subq.where(*date_filters)
+
+        active_users_query = select(func.count()).select_from(
+            givers_subq.union(recipients_subq).subquery()
         )
-        unique_givers = unique_givers_result.scalar()
-        
-        unique_recipients_result = await db.execute(
-            select(func.count(func.distinct(models.HeartRecord.recipient_id))).where(*date_filters)
-        )
-        unique_recipients = unique_recipients_result.scalar()
-        
-        # Get value distribution
+
+        total_hearts = (await db.execute(total_hearts_query)).scalar() or 0
+        unique_givers = (await db.execute(unique_givers_query)).scalar() or 0
+        unique_recipients = (await db.execute(unique_recipients_query)).scalar() or 0
+        active_users = (await db.execute(active_users_query)).scalar() or 0
+
         value_distribution_query = select(
             models.HeartRecord.value,
             func.count(models.HeartRecord.id).label("count")
         )
-        
         if date_filters:
             value_distribution_query = value_distribution_query.where(*date_filters)
-        
         value_distribution_query = value_distribution_query.group_by(models.HeartRecord.value)
         value_result = await db.execute(value_distribution_query)
         value_distribution = {row.value.value: row.count for row in value_result.all()}
-        
+
         return {
             "timeframe": timeframe,
             "summary": {
                 "total_hearts": total_hearts,
                 "unique_givers": unique_givers,
                 "unique_recipients": unique_recipients,
-                "active_users": max(unique_givers, unique_recipients),
-                "value_distribution": value_distribution
+                "active_users": active_users,
+                "value_distribution": value_distribution,
             },
             "period": {
                 "start_date": date_range[0].isoformat() if date_range else None,
-                "end_date": date_range[1].isoformat() if date_range else None
+                "end_date": date_range[1].isoformat() if date_range else None,
             },
-            "generated_at": datetime.now(timezone.utc).isoformat()
+            "generated_at": datetime.now(timezone.utc).isoformat(),
         }
-        
+
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating summary: {str(e)}")
+
 
 @router.get("/user/{user_id}")
 async def get_user_leaderboard_position(
     user_id: int,
-    timeframe: TimeframeType = Query("4w", description="Time period for position"),
+    timeframe: str = Query("4w", pattern=TIMEFRAME_REGEX, description="Time period for position"),
     heart_type: HeartType = Query("received", description="Type of hearts to count"),
     db: AsyncSession = Depends(get_db)
 ):
@@ -192,28 +184,25 @@ async def get_user_leaderboard_position(
     Get a specific user's position in the leaderboard.
     """
     try:
-        # Verify user exists
+        timeframe = normalize_timeframe(timeframe)
         user = await crud_users.get_user(db, user_id)
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
-        
-        # Get the full leaderboard (we could optimize this later)
+
         leaderboard_response = await get_leaderboard(
             timeframe=timeframe,
             heart_type=heart_type,
-            limit=1000,  # Large limit to get all users
+            limit=1000,
             db=db
         )
-        
-        # Find user's position
+
         user_position = None
         for entry in leaderboard_response["leaderboard"]:
             if entry["user_id"] == user_id:
                 user_position = entry
                 break
-        
+
         if not user_position:
-            # User not in leaderboard (no hearts in this period)
             user_position = {
                 "rank": None,
                 "user_id": user_id,
@@ -222,18 +211,20 @@ async def get_user_leaderboard_position(
                 "team": user.team,
                 "role": user.role,
                 "heart_count": 0,
-                "heart_type": heart_type
+                "heart_type": heart_type,
             }
-        
+
         return {
             "timeframe": timeframe,
             "heart_type": heart_type,
             "user_position": user_position,
             "total_users_in_leaderboard": leaderboard_response["total_users"],
-            "generated_at": datetime.now(timezone.utc).isoformat()
+            "generated_at": datetime.now(timezone.utc).isoformat(),
         }
-        
+
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error getting user position: {str(e)}") 
+        raise HTTPException(status_code=500, detail=f"Error getting user position: {str(e)}")

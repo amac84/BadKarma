@@ -62,17 +62,12 @@ class HeartRecordCreate(HeartRecordBase):
     giver_id: int # Giver ID will likely come from authenticated user context in the future
 
 # Full HeartRecord schema definition
-class HeartRecord(HeartRecordBase): # This overwrites the forward declaration
+class HeartRecord(HeartRecordBase):
     id: int
     giver_id: int
     timestamp: datetime
-    # To include full User objects for giver/recipient, we'd need another forward ref for User
-    # For now, IDs are in HeartRecordBase and HeartRecordCreate. Full user objects can be a later enhancement.
-    # giver: Optional[User] = None # Example if we wanted to nest User here
-    # recipient: Optional[User] = None # Example if we wanted to nest User here
 
     model_config = ConfigDict(from_attributes=True)
 
 UserInDBBase.model_rebuild()
-
-# Value Schemas are no longer needed as Values are a fixed Enum. 
+User.model_rebuild() 
