@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { 
   Card, 
-  Spinner,
   Text,
   Button,
   Dropdown,
@@ -13,65 +12,70 @@ import {
   TableBody,
   TableCell,
   Badge,
+  Switch,
   ToggleButton,
-  makeStyles
 } from '@fluentui/react-components';
 import { 
   ArrowClockwise24Regular, 
   Trophy24Regular, 
   Heart24Regular,
-  Person24Regular,
   Gift24Regular 
 } from '@fluentui/react-icons';
-import { API_BASE_URL } from '../config';
-
-interface LeaderboardEntry {
-  user_id: number;
-  name: string;
-  email: string;
-  team: string;
-  role: string;
-  heart_count: number;
-  rank: number;
-}
-
-interface LeaderboardResponse {
-  timeframe: string;
-  heart_type: string;
-  total_users: number;
-  leaderboard: LeaderboardEntry[];
-  generated_at: string;
-}
+import { errorMessage } from '../api/client';
+import { leaderboardApi } from '../api/leaderboard';
+import { settingsApi } from '../api/settings';
+import type { LeaderboardResponse, MetadataOptions, Timeframe } from '../api/types';
+import { EmptyState, InlineError, PageSkeleton, RefreshIndicator } from './AsyncState';
 
 const Leaderboard: React.FC = () => {
   const [leaderboard, setLeaderboard] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [timeFilter, setTimeFilter] = useState('4w'); // Default to 4 weeks as per PRD
+  const [timeFilter, setTimeFilter] = useState<Timeframe>('4w');
   const [heartType, setHeartType] = useState<'received' | 'given'>('received');
+  const [team, setTeam] = useState('');
+  const [department, setDepartment] = useState('');
+  const [includeZero, setIncludeZero] = useState(false);
+  const [metadata, setMetadata] = useState<MetadataOptions>({
+    teams: [],
+    departments: [],
+    roles: [],
+  });
 
-  const loadLeaderboard = async () => {
-    setLoading(true);
+  const loadLeaderboard = useCallback(async (signal?: AbortSignal) => {
+    setRefreshing(true);
     try {
-      const baseUrl = process.env.NODE_ENV === 'development' 
-        ? API_BASE_URL
-        : '/api';
-      
-      const response = await fetch(`${baseUrl}/leaderboard/?timeframe=${timeFilter}&heart_type=${heartType}`);
-      const data = await response.json();
+      const data = await leaderboardApi.get({
+        timeframe: timeFilter,
+        heart_type: heartType,
+        team: team || undefined,
+        department: department || undefined,
+        include_zero: includeZero,
+        limit: 100,
+      }, signal);
       setLeaderboard(data);
       setError(null);
-    } catch (err) {
-      console.error('Failed to load leaderboard:', err);
-      setError('Failed to load leaderboard. Please try again.');
+    } catch (loadError) {
+      if (loadError instanceof Error && loadError.name === 'AbortError') return;
+      setError(errorMessage(loadError));
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, [department, heartType, includeZero, team, timeFilter]);
 
   useEffect(() => {
-    loadLeaderboard();
-  }, [timeFilter, heartType]);
+    const controller = new AbortController();
+    void loadLeaderboard(controller.signal);
+    return () => controller.abort();
+  }, [loadLeaderboard]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    settingsApi.metadata(controller.signal).then(setMetadata).catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   const getTimeframeName = (timeframe: string) => {
     switch (timeframe) {
@@ -107,16 +111,7 @@ const Leaderboard: React.FC = () => {
       .join('');
   };
 
-  if (loading) {
-    return (
-      <div className="teams-container">
-        <div className="loading-container">
-          <Spinner size="large" />
-          <Text>Loading leaderboard...</Text>
-        </div>
-      </div>
-    );
-  }
+  if (loading && !leaderboard) return <PageSkeleton label="Loading leaderboard" />;
 
   return (
     <div className="teams-container">
@@ -131,18 +126,12 @@ const Leaderboard: React.FC = () => {
           </p>
         </div>
 
-        {/* Filters and Controls */}
-        <div style={{ 
-          display: 'flex', 
-          gap: '16px', 
-          marginBottom: '24px', 
-          alignItems: 'center',
-          flexWrap: 'wrap' 
-        }}>
+        <div className="page-toolbar" aria-label="Leaderboard controls">
           <Dropdown 
             placeholder="Select timeframe"
             value={timeFilter}
-            onOptionSelect={(_, data) => setTimeFilter(data.optionValue || '4w')}
+            selectedOptions={[timeFilter]}
+            onOptionSelect={(_, data) => setTimeFilter((data.optionValue || '4w') as Timeframe)}
           >
             <Option value="1w">Last Week</Option>
             <Option value="4w">Last 4 Weeks</Option>
@@ -150,6 +139,34 @@ const Leaderboard: React.FC = () => {
             <Option value="YTD">This Year</Option>
             <Option value="all">All Time</Option>
           </Dropdown>
+
+          <Dropdown
+            placeholder="All teams"
+            value={team || 'All teams'}
+            selectedOptions={team ? [team] : []}
+            aria-label="Filter by team"
+            onOptionSelect={(_, data) => setTeam(data.optionValue || '')}
+          >
+            <Option value="">All teams</Option>
+            {metadata.teams.map((option) => <Option key={option} value={option}>{option}</Option>)}
+          </Dropdown>
+
+          <Dropdown
+            placeholder="All departments"
+            value={department || 'All departments'}
+            selectedOptions={department ? [department] : []}
+            aria-label="Filter by department"
+            onOptionSelect={(_, data) => setDepartment(data.optionValue || '')}
+          >
+            <Option value="">All departments</Option>
+            {metadata.departments.map((option) => <Option key={option} value={option}>{option}</Option>)}
+          </Dropdown>
+
+          <Switch
+            checked={includeZero}
+            label="Include zero hearts"
+            onChange={(_, data) => setIncludeZero(data.checked)}
+          />
 
           <div style={{ display: 'flex', gap: '8px' }}>
             <ToggleButton 
@@ -170,25 +187,18 @@ const Leaderboard: React.FC = () => {
 
           <Button 
             icon={<ArrowClockwise24Regular />}
-            onClick={loadLeaderboard}
-            disabled={loading}
+            onClick={() => void loadLeaderboard()}
+            disabled={refreshing}
           >
             Refresh
           </Button>
+          <RefreshIndicator active={refreshing} />
         </div>
 
-        {error && (
-          <div style={{ 
-            padding: '16px', 
-            backgroundColor: '#fef2f2', 
-            border: '1px solid #fecaca',
-            borderRadius: '8px', 
-            color: '#dc2626',
-            marginBottom: '24px'
-          }}>
-            {error}
-          </div>
+        {error && !leaderboard && (
+          <InlineError message={error} onRetry={() => void loadLeaderboard()} />
         )}
+        {error && leaderboard && <Text role="alert">{error}</Text>}
 
         {/* Leaderboard Content */}
         {leaderboard && (
@@ -209,7 +219,7 @@ const Leaderboard: React.FC = () => {
                     </Text>
                     <br />
                     <Text size="small" style={{ color: '#6b7280' }}>
-                      {leaderboard.total_users} team members ranked
+                      {leaderboard.displayed_users} ranked of {leaderboard.total_eligible_users} eligible users
                     </Text>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -223,7 +233,7 @@ const Leaderboard: React.FC = () => {
             </Card>
 
             {/* Top 3 Podium */}
-            {leaderboard.leaderboard.length >= 3 && (
+            {leaderboard.leaderboard.filter((entry) => entry.heart_count > 0).length >= 3 && (
               <Card style={{ marginBottom: '24px' }}>
                 <div style={{ padding: '16px' }}>
                   <Text size="large" weight="semibold" style={{ marginBottom: '16px' }}>
@@ -235,7 +245,7 @@ const Leaderboard: React.FC = () => {
                     gap: '16px',
                     marginTop: '16px'
                   }}>
-                    {leaderboard.leaderboard.slice(0, 3).map((entry) => (
+                    {leaderboard.leaderboard.filter((entry) => entry.heart_count > 0).slice(0, 3).map((entry) => (
                       <div 
                         key={entry.user_id}
                         style={{
@@ -290,16 +300,14 @@ const Leaderboard: React.FC = () => {
                 </Text>
                 
                 {leaderboard.leaderboard.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '40px' }}>
-                    <Trophy24Regular style={{ fontSize: '48px', color: '#d1d5db', marginBottom: '16px' }} />
-                    <Text size="large">No rankings found</Text>
-                    <br />
-                    <Text size="small" style={{ color: '#6b7280' }}>
-                      No heart activity in the selected timeframe. Start recognizing your teammates!
-                    </Text>
-                  </div>
+                  <EmptyState
+                    icon={<Trophy24Regular fontSize={48} />}
+                    title="No rankings found"
+                    description="No recognition activity matches these filters."
+                  />
                 ) : (
-                  <Table>
+                  <>
+                  <Table className="responsive-table">
                     <TableHeader>
                       <TableRow>
                         <TableHeaderCell>Rank</TableHeaderCell>
@@ -349,6 +357,16 @@ const Leaderboard: React.FC = () => {
                       ))}
                     </TableBody>
                   </Table>
+                  <div className="responsive-card-list" aria-label="Leaderboard rankings">
+                    {leaderboard.leaderboard.map((entry) => (
+                      <Card key={entry.user_id}>
+                        <Text weight="semibold">#{entry.rank} {entry.name}</Text>
+                        <Text>{entry.heart_count} hearts {heartType}</Text>
+                        <Text size={200}>{entry.email}</Text>
+                      </Card>
+                    ))}
+                  </div>
+                  </>
                 )}
               </div>
             </Card>

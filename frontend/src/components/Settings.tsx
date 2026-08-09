@@ -32,44 +32,10 @@ import {
   Calendar24Regular,
   ChartMultiple24Regular
 } from '@fluentui/react-icons';
-import { API_BASE_URL } from '../config';
-
-interface Settings {
-  global_settings: {
-    hearts_per_person_weekly_limit: number | null;
-    hearts_per_person_monthly_limit: number | null;
-    self_balanced_limit_enabled: boolean;
-    mandatory_reason: boolean;
-    timezone: string;
-  };
-  permissions: {
-    who_can_give_hearts: string;
-    who_can_edit_roles: string;
-    who_can_view_leaderboard: string;
-    specific_roles_for_hearts: string[] | null;
-    security_contact: string | null;
-    billing_contact: string | null;
-  };
-  notifications: {
-    mute_bot_dms: boolean;
-    weekly_summary_to_moderators: boolean;
-    post_leaderboard_to_channel: boolean;
-    leaderboard_channel_id: string | null;
-  };
-  important_dates: {
-    birthday_reminders: boolean;
-    work_anniversary_reminders: boolean;
-    reminder_timing: string;
-    hearts_on_special_occasions: boolean;
-  };
-  dashboard: {
-    dashboard_visibility: string;
-    show_granted_hearts: boolean;
-    show_latest_hearts: boolean;
-    show_leaderboard: boolean;
-    default_leaderboard_interval: string;
-  };
-}
+import { errorMessage } from '../api/client';
+import { settingsApi } from '../api/settings';
+import type { Settings } from '../api/types';
+import { useAppToast } from './AppToastProvider';
 
 const useStyles = makeStyles({
   container: {
@@ -119,7 +85,9 @@ const useStyles = makeStyles({
 
 function Settings() {
   const styles = useStyles();
+  const notify = useAppToast();
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [savedSettings, setSavedSettings] = useState<Settings | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState<{ intent: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -127,53 +95,32 @@ function Settings() {
   const [activeTab, setActiveTab] = useState('global');
 
   useEffect(() => {
-    fetchSettings();
+    const controller = new AbortController();
+    void fetchSettings(controller.signal);
+    return () => controller.abort();
   }, []);
 
-  const fetchSettings = async () => {
+  useEffect(() => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (settings && savedSettings && JSON.stringify(settings) !== JSON.stringify(savedSettings)) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [savedSettings, settings]);
+
+  const fetchSettings = async (signal?: AbortSignal) => {
     setIsLoading(true);
     try {
-      // For now, use mock data since backend settings endpoints aren't implemented
-      const mockSettings: Settings = {
-        global_settings: {
-          hearts_per_person_weekly_limit: null,
-          hearts_per_person_monthly_limit: null,
-          self_balanced_limit_enabled: false,
-          mandatory_reason: true,
-          timezone: 'UTC'
-        },
-        permissions: {
-          who_can_give_hearts: 'everyone',
-          who_can_edit_roles: 'admins',
-          who_can_view_leaderboard: 'everyone',
-          specific_roles_for_hearts: null,
-          security_contact: null,
-          billing_contact: null
-        },
-        notifications: {
-          mute_bot_dms: false,
-          weekly_summary_to_moderators: true,
-          post_leaderboard_to_channel: false,
-          leaderboard_channel_id: null
-        },
-        important_dates: {
-          birthday_reminders: true,
-          work_anniversary_reminders: true,
-          reminder_timing: 'on_day',
-          hearts_on_special_occasions: false
-        },
-        dashboard: {
-          dashboard_visibility: 'team-wide',
-          show_granted_hearts: true,
-          show_latest_hearts: true,
-          show_leaderboard: true,
-          default_leaderboard_interval: '4w'
-        }
-      };
-      setSettings(mockSettings);
+      const loaded = await settingsApi.getAll(signal);
+      setSettings(loaded);
+      setSavedSettings(loaded);
+      setMessage(null);
     } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
       console.error('Error fetching settings:', error);
-      setMessage({ intent: 'error', text: 'Failed to load settings' });
+      setMessage({ intent: 'error', text: errorMessage(error) });
     } finally {
       setIsLoading(false);
     }
@@ -186,12 +133,15 @@ function Settings() {
     setMessage(null);
     
     try {
-      // Mock save - in real implementation, this would call the API
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      const response = await settingsApi.save(section, settings[section]);
+      const next = { ...settings, [section]: response.settings };
+      setSettings(next);
+      setSavedSettings((current) => current ? { ...current, [section]: response.settings } : next);
       setMessage({ intent: 'success', text: 'Settings saved successfully' });
+      notify('Settings saved', `${section.replace('_', ' ')} updated.`, 'success');
     } catch (error) {
       console.error('Error saving settings:', error);
-      setMessage({ intent: 'error', text: 'Failed to save settings' });
+      setMessage({ intent: 'error', text: errorMessage(error) });
     } finally {
       setIsSaving(false);
     }
@@ -202,11 +152,13 @@ function Settings() {
     setIsLoading(true);
     
     try {
+      await settingsApi.reset();
       await fetchSettings();
       setMessage({ intent: 'success', text: 'Settings reset to defaults' });
+      notify('Settings reset', 'Default settings were restored.', 'success');
     } catch (error) {
       console.error('Error resetting settings:', error);
-      setMessage({ intent: 'error', text: 'Failed to reset settings' });
+      setMessage({ intent: 'error', text: errorMessage(error) });
     } finally {
       setIsLoading(false);
     }
@@ -225,7 +177,47 @@ function Settings() {
   };
 
   const onTabSelect = (event: any, data: any) => {
+    if (isSectionDirty(sectionForTab(activeTab)) &&
+        !window.confirm('Discard unsaved changes in this section?')) {
+      return;
+    }
+    cancelSection(sectionForTab(activeTab));
     setActiveTab(data.value as string);
+  };
+
+  const sectionForTab = (tab: string): keyof Settings => {
+    if (tab === 'global') return 'global_settings';
+    if (tab === 'dates') return 'important_dates';
+    if (tab === 'branding') return 'dashboard';
+    return tab as keyof Settings;
+  };
+
+  const isSectionDirty = (section: keyof Settings) =>
+    Boolean(settings && savedSettings &&
+      JSON.stringify(settings[section]) !== JSON.stringify(savedSettings[section]));
+
+  const cancelSection = (section: keyof Settings) => {
+    if (!settings || !savedSettings) return;
+    setSettings({ ...settings, [section]: savedSettings[section] } as Settings);
+  };
+
+  const isSectionValid = (section: keyof Settings) => {
+    if (!settings) return false;
+    if (section === 'global_settings') {
+      const { hearts_per_person_monthly_limit: monthly, hearts_per_person_weekly_limit: weekly } =
+        settings.global_settings;
+      return (weekly === null || weekly >= 0) && (monthly === null || monthly >= 0);
+    }
+    if (section === 'permissions') {
+      const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      const { security_contact: security, billing_contact: billing } = settings.permissions;
+      return (!security || email.test(security)) && (!billing || email.test(billing));
+    }
+    if (section === 'notifications') {
+      return !settings.notifications.post_leaderboard_to_channel ||
+        Boolean(settings.notifications.leaderboard_channel_id?.trim());
+    }
+    return true;
   };
 
   if (isLoading || !settings) {
@@ -254,7 +246,7 @@ function Settings() {
 
         <div className={styles.container}>
           <div className={styles.headerRow}>
-            <Text size="900" weight="bold">Settings</Text>
+            <Text>Changes are saved one section at a time.</Text>
             <Button
               icon={<ArrowSync24Regular />}
               onClick={() => setShowResetDialog(true)}
@@ -268,6 +260,11 @@ function Settings() {
               <MessageBarBody>{message.text}</MessageBarBody>
             </MessageBar>
           )}
+          <MessageBar intent="info">
+            <MessageBarBody>
+              Settings are currently stored in server memory and may reset when the backend restarts.
+            </MessageBarBody>
+          </MessageBar>
 
           <TabList selectedValue={activeTab} onTabSelect={onTabSelect}>
             <Tab value="global">Global</Tab>
@@ -290,6 +287,7 @@ function Settings() {
                       <Input
                         id="weekly-limit"
                         type="number"
+                        min={0}
                         value={settings.global_settings.hearts_per_person_weekly_limit?.toString() || ''}
                         onChange={(e, data) => updateSetting('global_settings', 'hearts_per_person_weekly_limit', data.value ? parseInt(data.value) : null)}
                         placeholder="No limit"
@@ -301,6 +299,7 @@ function Settings() {
                       <Input
                         id="monthly-limit"
                         type="number"
+                        min={0}
                         value={settings.global_settings.hearts_per_person_monthly_limit?.toString() || ''}
                         onChange={(e, data) => updateSetting('global_settings', 'hearts_per_person_monthly_limit', data.value ? parseInt(data.value) : null)}
                         placeholder="No limit"
@@ -341,13 +340,18 @@ function Settings() {
                   </div>
                 </Card>
 
-                <Button
-                  appearance="primary"
-                  onClick={() => saveSettings('global_settings')}
-                  disabled={isSaving}
-                >
-                  Save Global Settings
-                </Button>
+                <div className="settings-actions">
+                  <Button onClick={() => cancelSection('global_settings')} disabled={!isSectionDirty('global_settings')}>
+                    Cancel changes
+                  </Button>
+                  <Button
+                    appearance="primary"
+                    onClick={() => saveSettings('global_settings')}
+                    disabled={isSaving || !isSectionDirty('global_settings') || !isSectionValid('global_settings')}
+                  >
+                    Save Global Settings
+                  </Button>
+                </div>
               </>
             )}
 
@@ -413,13 +417,18 @@ function Settings() {
                   </div>
                 </Card>
 
-                <Button
-                  appearance="primary"
-                  onClick={() => saveSettings('permissions')}
-                  disabled={isSaving}
-                >
-                  Save Permission Settings
-                </Button>
+                <div className="settings-actions">
+                  <Button onClick={() => cancelSection('permissions')} disabled={!isSectionDirty('permissions')}>
+                    Cancel changes
+                  </Button>
+                  <Button
+                    appearance="primary"
+                    onClick={() => saveSettings('permissions')}
+                    disabled={isSaving || !isSectionDirty('permissions') || !isSectionValid('permissions')}
+                  >
+                    Save Permission Settings
+                  </Button>
+                </div>
               </>
             )}
 
@@ -459,13 +468,18 @@ function Settings() {
                   </div>
                 </Card>
 
-                <Button
-                  appearance="primary"
-                  onClick={() => saveSettings('notifications')}
-                  disabled={isSaving}
-                >
-                  Save Notification Settings
-                </Button>
+                <div className="settings-actions">
+                  <Button onClick={() => cancelSection('notifications')} disabled={!isSectionDirty('notifications')}>
+                    Cancel changes
+                  </Button>
+                  <Button
+                    appearance="primary"
+                    onClick={() => saveSettings('notifications')}
+                    disabled={isSaving || !isSectionDirty('notifications') || !isSectionValid('notifications')}
+                  >
+                    Save Notification Settings
+                  </Button>
+                </div>
               </>
             )}
 
@@ -506,13 +520,18 @@ function Settings() {
                   </div>
                 </Card>
 
-                <Button
-                  appearance="primary"
-                  onClick={() => saveSettings('important_dates')}
-                  disabled={isSaving}
-                >
-                  Save Important Dates Settings
-                </Button>
+                <div className="settings-actions">
+                  <Button onClick={() => cancelSection('important_dates')} disabled={!isSectionDirty('important_dates')}>
+                    Cancel changes
+                  </Button>
+                  <Button
+                    appearance="primary"
+                    onClick={() => saveSettings('important_dates')}
+                    disabled={isSaving || !isSectionDirty('important_dates')}
+                  >
+                    Save Important Dates Settings
+                  </Button>
+                </div>
               </>
             )}
 
@@ -568,13 +587,18 @@ function Settings() {
                   </div>
                 </Card>
 
-                <Button
-                  appearance="primary"
-                  onClick={() => saveSettings('dashboard')}
-                  disabled={isSaving}
-                >
-                  Save Dashboard Settings
-                </Button>
+                <div className="settings-actions">
+                  <Button onClick={() => cancelSection('dashboard')} disabled={!isSectionDirty('dashboard')}>
+                    Cancel changes
+                  </Button>
+                  <Button
+                    appearance="primary"
+                    onClick={() => saveSettings('dashboard')}
+                    disabled={isSaving || !isSectionDirty('dashboard')}
+                  >
+                    Save Dashboard Settings
+                  </Button>
+                </div>
               </>
             )}
 

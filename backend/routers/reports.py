@@ -5,11 +5,10 @@ import io
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from backend.database import get_db
 from backend.models import User, HeartRecord, ValueEnum
-from backend.crud.users import get_users
 from backend.utils.timeframes import TIMEFRAME_REGEX, get_date_range, normalize_timeframe
 
 router = APIRouter(
@@ -34,9 +33,15 @@ async def get_engagement_metrics(
     active_receivers_query = select(HeartRecord.recipient_id).distinct()
     
     if date_range:
-        start_date, _ = date_range
-        active_givers_query = active_givers_query.where(HeartRecord.timestamp >= start_date)
-        active_receivers_query = active_receivers_query.where(HeartRecord.timestamp >= start_date)
+        start_date, end_date = date_range
+        active_givers_query = active_givers_query.where(
+            HeartRecord.timestamp >= start_date,
+            HeartRecord.timestamp <= end_date,
+        )
+        active_receivers_query = active_receivers_query.where(
+            HeartRecord.timestamp >= start_date,
+            HeartRecord.timestamp <= end_date,
+        )
     
     active_givers = await db.execute(active_givers_query)
     active_receivers = await db.execute(active_receivers_query)
@@ -48,8 +53,11 @@ async def get_engagement_metrics(
     # Get total hearts granted
     total_hearts_query = select(func.count(HeartRecord.id))
     if date_range:
-        start_date, _ = date_range
-        total_hearts_query = total_hearts_query.where(HeartRecord.timestamp >= start_date)
+        start_date, end_date = date_range
+        total_hearts_query = total_hearts_query.where(
+            HeartRecord.timestamp >= start_date,
+            HeartRecord.timestamp <= end_date,
+        )
     
     total_hearts_result = await db.execute(total_hearts_query)
     total_hearts = total_hearts_result.scalar() or 0
@@ -85,8 +93,11 @@ async def get_time_series_activity(
         HeartRecord.id
     ).order_by(HeartRecord.timestamp)
     if date_range:
-        start_date, _ = date_range
-        query = query.where(HeartRecord.timestamp >= start_date)
+        start_date, end_date = date_range
+        query = query.where(
+            HeartRecord.timestamp >= start_date,
+            HeartRecord.timestamp <= end_date,
+        )
     
     results = await db.execute(query)
     hearts = results.all()
@@ -141,8 +152,11 @@ async def get_value_distribution(
     )
     
     if date_range:
-        start_date, _ = date_range
-        query = query.where(HeartRecord.timestamp >= start_date)
+        start_date, end_date = date_range
+        query = query.where(
+            HeartRecord.timestamp >= start_date,
+            HeartRecord.timestamp <= end_date,
+        )
     
     query = query.group_by(HeartRecord.value)
     
@@ -178,77 +192,174 @@ async def get_value_distribution(
         "end_date": now.isoformat()
     }
 
+async def _query_team_profiles(
+    db: AsyncSession,
+    *,
+    search: str | None,
+    team: str | None,
+    department: str | None,
+    presence: str | None,
+    sort_by: str,
+    sort_direction: str,
+    skip: int,
+    limit: int,
+):
+    received = (
+        select(
+            HeartRecord.recipient_id.label("user_id"),
+            func.count(HeartRecord.id).label("hearts_received"),
+            func.max(HeartRecord.timestamp).label("last_received"),
+        )
+        .group_by(HeartRecord.recipient_id)
+        .subquery()
+    )
+    given = (
+        select(
+            HeartRecord.giver_id.label("user_id"),
+            func.count(HeartRecord.id).label("hearts_given"),
+            func.max(HeartRecord.timestamp).label("last_given"),
+        )
+        .group_by(HeartRecord.giver_id)
+        .subquery()
+    )
+    last_activity = func.greatest(received.c.last_received, given.c.last_given).label(
+        "last_activity"
+    )
+    profile_rows = (
+        select(
+            User.id,
+            User.name,
+            User.email,
+            User.team,
+            User.department,
+            User.role,
+            User.birthday,
+            func.coalesce(received.c.hearts_received, 0).label("hearts_received"),
+            func.coalesce(given.c.hearts_given, 0).label("hearts_given"),
+            last_activity,
+        )
+        .outerjoin(received, received.c.user_id == User.id)
+        .outerjoin(given, given.c.user_id == User.id)
+        .subquery()
+    )
+
+    filters = []
+    if search:
+        term = f"%{search.strip()}%"
+        filters.append(or_(profile_rows.c.name.ilike(term), profile_rows.c.email.ilike(term)))
+    if team:
+        filters.append(profile_rows.c.team == team)
+    if department:
+        filters.append(profile_rows.c.department == department)
+
+    active_cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+    if presence == "active":
+        filters.append(profile_rows.c.last_activity >= active_cutoff)
+    elif presence == "inactive":
+        filters.append(
+            or_(
+                profile_rows.c.last_activity.is_(None),
+                profile_rows.c.last_activity < active_cutoff,
+            )
+        )
+
+    filtered = select(profile_rows).where(*filters).subquery()
+    total = (await db.execute(select(func.count()).select_from(filtered))).scalar() or 0
+
+    sort_columns = {
+        "name": filtered.c.name,
+        "hearts_received": filtered.c.hearts_received,
+        "hearts_given": filtered.c.hearts_given,
+        "last_activity": filtered.c.last_activity,
+    }
+    sort_column = sort_columns[sort_by]
+    order = sort_column.desc().nullslast() if sort_direction == "desc" else sort_column.asc().nullsfirst()
+    result = await db.execute(
+        select(filtered).order_by(order, filtered.c.name.asc()).offset(skip).limit(limit)
+    )
+
+    profiles = []
+    for row in result.mappings():
+        last_seen = row["last_activity"]
+        profiles.append(
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "email": row["email"],
+                "team": row["team"],
+                "department": row["department"],
+                "role": row["role"],
+                "birthday": row["birthday"].isoformat() if row["birthday"] else None,
+                "hearts_received": row["hearts_received"],
+                "hearts_given": row["hearts_given"],
+                "last_activity": last_seen.isoformat() if last_seen else None,
+                "presence": "active"
+                if last_seen and (
+                    last_seen.replace(tzinfo=timezone.utc)
+                    if last_seen.tzinfo is None
+                    else last_seen
+                ) >= active_cutoff
+                else "inactive",
+            }
+        )
+    return {"profiles": profiles, "total": total, "skip": skip, "limit": limit}
+
+
 @router.get("/team-profiles")
 async def get_team_profiles(
-    skip: int = 0,
-    limit: int = 100,
-    db: AsyncSession = Depends(get_db)
+    search: str | None = Query(default=None, max_length=100),
+    team: str | None = Query(default=None, max_length=100),
+    department: str | None = Query(default=None, max_length=100),
+    presence: str | None = Query(default=None, pattern="^(active|inactive)$"),
+    sort_by: str = Query(
+        default="name",
+        pattern="^(name|hearts_received|hearts_given|last_activity)$",
+    ),
+    sort_direction: str = Query(default="asc", pattern="^(asc|desc)$"),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=25, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Get team member profiles with heart statistics"""
-    
-    # Get all users
-    users = await get_users(db, skip=skip, limit=limit)
-    
-    # Get heart statistics for each user
-    profiles = []
-    for user in users:
-        # Count hearts received
-        received_query = select(func.count(HeartRecord.id)).where(
-            HeartRecord.recipient_id == user.id
-        )
-        received_result = await db.execute(received_query)
-        received_count = received_result.scalar() or 0
-        
-        # Count hearts given
-        given_query = select(func.count(HeartRecord.id)).where(
-            HeartRecord.giver_id == user.id
-        )
-        given_result = await db.execute(given_query)
-        given_count = given_result.scalar() or 0
-        
-        # Get last activity
-        last_activity_query = select(HeartRecord.timestamp).where(
-            (HeartRecord.giver_id == user.id) | (HeartRecord.recipient_id == user.id)
-        ).order_by(HeartRecord.timestamp.desc()).limit(1)
-        
-        last_activity_result = await db.execute(last_activity_query)
-        last_activity = last_activity_result.scalar()
-
-        presence = "inactive"
-        if last_activity is not None:
-            activity_ts = last_activity
-            if activity_ts.tzinfo is None:
-                activity_ts = activity_ts.replace(tzinfo=timezone.utc)
-            if (datetime.now(timezone.utc) - activity_ts).days < 30:
-                presence = "active"
-
-        profiles.append({
-            "id": user.id,
-            "name": user.name,
-            "email": user.email,
-            "team": user.team,
-            "department": user.department,
-            "role": user.role,
-            "birthday": user.birthday.isoformat() if user.birthday else None,
-            "hearts_received": received_count,
-            "hearts_given": given_count,
-            "last_activity": last_activity.isoformat() if last_activity else None,
-            "presence": presence
-        })
-    
-    return {
-        "profiles": profiles,
-        "total": len(profiles),
-        "skip": skip,
-        "limit": limit
-    }
+    """Get filtered team profiles and statistics using one aggregate query."""
+    return await _query_team_profiles(
+        db,
+        search=search,
+        team=team,
+        department=department,
+        presence=presence,
+        sort_by=sort_by,
+        sort_direction=sort_direction,
+        skip=skip,
+        limit=limit,
+    )
 
 @router.get("/team-profiles/export")
-async def export_team_profiles(db: AsyncSession = Depends(get_db)):
+async def export_team_profiles(
+    search: str | None = Query(default=None, max_length=100),
+    team: str | None = Query(default=None, max_length=100),
+    department: str | None = Query(default=None, max_length=100),
+    presence: str | None = Query(default=None, pattern="^(active|inactive)$"),
+    sort_by: str = Query(
+        default="name",
+        pattern="^(name|hearts_received|hearts_given|last_activity)$",
+    ),
+    sort_direction: str = Query(default="asc", pattern="^(asc|desc)$"),
+    db: AsyncSession = Depends(get_db),
+):
     """Export team profiles as CSV"""
     
     # Get all team profiles
-    profiles_data = await get_team_profiles(skip=0, limit=10000, db=db)
+    profiles_data = await _query_team_profiles(
+        db,
+        search=search,
+        team=team,
+        department=department,
+        presence=presence,
+        sort_by=sort_by,
+        sort_direction=sort_direction,
+        skip=0,
+        limit=10000,
+    )
     profiles = profiles_data["profiles"]
     
     # Create CSV

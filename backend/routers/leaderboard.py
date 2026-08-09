@@ -22,6 +22,9 @@ HeartType = Literal["received", "given"]
 async def get_leaderboard(
     timeframe: str = Query("4w", pattern=TIMEFRAME_REGEX, description="Time period for leaderboard"),
     heart_type: HeartType = Query("received", description="Type of hearts to count"),
+    team: str | None = Query(default=None, max_length=100),
+    department: str | None = Query(default=None, max_length=100),
+    include_zero: bool = Query(default=False),
     limit: int = Query(10, ge=1, le=1000, description="Number of top users to return"),
     db: AsyncSession = Depends(get_db)
 ):
@@ -41,6 +44,15 @@ async def get_leaderboard(
         else:
             join_condition = models.User.id == models.HeartRecord.giver_id
 
+        user_filters = []
+        if team:
+            user_filters.append(models.User.team == team)
+        if department:
+            user_filters.append(models.User.department == department)
+
+        total_eligible_query = select(func.count(models.User.id)).where(*user_filters)
+        total_eligible_users = (await db.execute(total_eligible_query)).scalar() or 0
+
         query = select(
             models.User.id,
             models.User.name,
@@ -58,13 +70,16 @@ async def get_leaderboard(
                 models.HeartRecord.timestamp <= end_date,
             )
 
-        query = query.outerjoin(models.HeartRecord, join_condition).group_by(
+        query = query.outerjoin(models.HeartRecord, join_condition).where(*user_filters).group_by(
             models.User.id,
             models.User.name,
             models.User.email,
             models.User.team,
             models.User.role
-        ).order_by(
+        )
+        if not include_zero:
+            query = query.having(func.count(models.HeartRecord.id) > 0)
+        query = query.order_by(
             func.count(models.HeartRecord.id).desc(),
             models.User.name
         ).limit(limit)
@@ -72,9 +87,14 @@ async def get_leaderboard(
         result = await db.execute(query)
         leaderboard_data = result.all()
 
-        leaderboard = [
-            {
-                "rank": rank,
+        leaderboard = []
+        previous_count: int | None = None
+        current_rank = 0
+        for position, row in enumerate(leaderboard_data, 1):
+            if previous_count is None or row.heart_count != previous_count:
+                current_rank = position
+            leaderboard.append({
+                "rank": current_rank,
                 "user_id": row.id,
                 "name": row.name,
                 "email": row.email,
@@ -82,14 +102,15 @@ async def get_leaderboard(
                 "role": row.role,
                 "heart_count": row.heart_count,
                 "heart_type": heart_type,
-            }
-            for rank, row in enumerate(leaderboard_data, 1)
-        ]
+            })
+            previous_count = row.heart_count
 
         return {
             "timeframe": timeframe,
             "heart_type": heart_type,
             "total_users": len(leaderboard),
+            "total_eligible_users": total_eligible_users,
+            "displayed_users": len(leaderboard),
             "leaderboard": leaderboard,
             "generated_at": datetime.now(timezone.utc).isoformat(),
         }
@@ -192,6 +213,9 @@ async def get_user_leaderboard_position(
         leaderboard_response = await get_leaderboard(
             timeframe=timeframe,
             heart_type=heart_type,
+            team=None,
+            department=None,
+            include_zero=True,
             limit=1000,
             db=db
         )

@@ -4,7 +4,7 @@ from sqlalchemy import select
 from typing import Optional, Dict, List
 from backend.database import get_db
 from backend.models import User
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 router = APIRouter(
     prefix="/settings",
@@ -14,8 +14,8 @@ router = APIRouter(
 
 # Pydantic models for settings
 class GlobalSettings(BaseModel):
-    hearts_per_person_weekly_limit: Optional[int] = Field(None, description="Weekly limit of hearts per person")
-    hearts_per_person_monthly_limit: Optional[int] = Field(None, description="Monthly limit of hearts per person")
+    hearts_per_person_weekly_limit: Optional[int] = Field(None, ge=0, description="Weekly limit of hearts per person")
+    hearts_per_person_monthly_limit: Optional[int] = Field(None, ge=0, description="Monthly limit of hearts per person")
     self_balanced_limit_enabled: bool = Field(False, description="Enable dynamic cap based on hearts received")
     mandatory_reason: bool = Field(True, description="Require reason for heart giving")
     timezone: str = Field("UTC", description="System timezone")
@@ -25,14 +25,20 @@ class PermissionSettings(BaseModel):
     who_can_edit_roles: str = Field("admins", pattern="^(admins)$")
     who_can_view_leaderboard: str = Field("everyone", pattern="^(everyone|admins)$")
     specific_roles_for_hearts: Optional[List[str]] = Field(None, description="Specific roles that can give hearts")
-    security_contact: Optional[str] = Field(None, description="Security contact email")
-    billing_contact: Optional[str] = Field(None, description="Billing contact email")
+    security_contact: Optional[EmailStr] = Field(None, description="Security contact email")
+    billing_contact: Optional[EmailStr] = Field(None, description="Billing contact email")
 
 class NotificationSettings(BaseModel):
     mute_bot_dms: bool = Field(False, description="Mute bot direct messages")
     weekly_summary_to_moderators: bool = Field(True, description="Send weekly summary to moderators")
     post_leaderboard_to_channel: bool = Field(True, description="Post leaderboard to Teams channel")
     leaderboard_channel_id: Optional[str] = Field(None, description="Teams channel ID for leaderboard posts")
+
+    @model_validator(mode="after")
+    def require_channel_when_posting(self):
+        if self.post_leaderboard_to_channel and not self.leaderboard_channel_id:
+            raise ValueError("A leaderboard channel ID is required when channel posting is enabled")
+        return self
 
 class ImportantDatesSettings(BaseModel):
     birthday_reminders: bool = Field(True, description="Enable birthday reminders")
@@ -74,7 +80,7 @@ def _default_settings_storage() -> Dict[str, dict]:
         "notifications": {
             "mute_bot_dms": False,
             "weekly_summary_to_moderators": True,
-            "post_leaderboard_to_channel": True,
+            "post_leaderboard_to_channel": False,
             "leaderboard_channel_id": None,
         },
         "important_dates": {
@@ -165,7 +171,12 @@ async def update_dashboard_settings(settings: DashboardSettings):
 @router.get("/departments")
 async def get_departments(db: AsyncSession = Depends(get_db)):
     """Get all unique departments"""
-    query = select(User.department).distinct().where(User.department.isnot(None))
+    query = (
+        select(User.department)
+        .distinct()
+        .where(User.department.isnot(None))
+        .order_by(User.department)
+    )
     result = await db.execute(query)
     departments = [row[0] for row in result.all()]
     return {"departments": departments}
@@ -173,7 +184,7 @@ async def get_departments(db: AsyncSession = Depends(get_db)):
 @router.get("/teams")
 async def get_teams(db: AsyncSession = Depends(get_db)):
     """Get all unique teams"""
-    query = select(User.team).distinct().where(User.team.isnot(None))
+    query = select(User.team).distinct().where(User.team.isnot(None)).order_by(User.team)
     result = await db.execute(query)
     teams = [row[0] for row in result.all()]
     return {"teams": teams}
@@ -181,7 +192,7 @@ async def get_teams(db: AsyncSession = Depends(get_db)):
 @router.get("/roles")
 async def get_roles(db: AsyncSession = Depends(get_db)):
     """Get all unique roles"""
-    query = select(User.role).distinct().where(User.role.isnot(None))
+    query = select(User.role).distinct().where(User.role.isnot(None)).order_by(User.role)
     result = await db.execute(query)
     roles = [row[0] for row in result.all()]
     return {"roles": roles}

@@ -5,7 +5,8 @@ import {
   Tab,
   Button,
   makeStyles,
-  Text
+  Text,
+  tokens,
 } from '@fluentui/react-components';
 import {
   Heart24Regular,
@@ -17,24 +18,26 @@ import {
 
 const useStyles = makeStyles({
   container: {
-    backgroundColor: '#ffffff',
-    borderBottom: '1px solid #e1e1e1',
+    backgroundColor: tokens.colorNeutralBackground1,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     padding: '16px 20px',
     marginBottom: '0'
   },
   header: {
     display: 'flex',
     alignItems: 'center',
+    gap: '8px',
     marginBottom: '16px'
   },
   title: {
     fontSize: '24px',
     fontWeight: '600',
-    color: '#323130',
-    marginLeft: '8px'
+    color: tokens.colorNeutralForeground1,
+    flexGrow: 1,
   },
   tabList: {
-    width: '100%'
+    width: '100%',
+    overflowX: 'auto',
   }
 });
 
@@ -51,7 +54,7 @@ const Navigation: React.FC<{ onGiveHeart: () => void }> = ({ onGiveHeart }) => {
     return 'feed';
   };
 
-  const handleTabSelect = (event: any, data: any) => {
+  const handleTabSelect = (_event: unknown, data: { value: unknown }) => {
     const tabValue = data.value;
     navigate(`/${tabValue}`);
   };
