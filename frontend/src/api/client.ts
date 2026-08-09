@@ -13,9 +13,9 @@ export class ApiError extends Error {
   }
 }
 
-export function buildQuery(params: Record<string, QueryValue> = {}): string {
+export function buildQuery(params: object = {}): string {
   const query = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
+  Object.entries(params as Record<string, QueryValue>).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') {
       query.set(key, String(value));
     }

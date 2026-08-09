@@ -12,8 +12,6 @@ import {
 } from '@fluentui/react-components';
 import { ArrowDownload24Regular, ArrowSync24Regular } from '@fluentui/react-icons';
 import {
-  Bar,
-  BarChart,
   CartesianGrid,
   Cell,
   Line,

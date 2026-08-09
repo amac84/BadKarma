@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Text,
   Card,
@@ -13,7 +13,6 @@ import {
   ProgressBar,
   TabList,
   Tab,
-  Divider,
   Dialog,
   DialogTrigger,
   DialogSurface,
@@ -27,14 +26,10 @@ import {
 import { 
   Settings24Regular,
   ArrowSync24Regular,
-  Shield24Regular,
-  Alert24Regular,
-  Calendar24Regular,
-  ChartMultiple24Regular
 } from '@fluentui/react-icons';
 import { errorMessage } from '../api/client';
 import { settingsApi } from '../api/settings';
-import type { Settings } from '../api/types';
+import type { Settings as SettingsData } from '../api/types';
 import { useAppToast } from './AppToastProvider';
 
 const useStyles = makeStyles({
@@ -86,8 +81,8 @@ const useStyles = makeStyles({
 function Settings() {
   const styles = useStyles();
   const notify = useAppToast();
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [savedSettings, setSavedSettings] = useState<Settings | null>(null);
+  const [settings, setSettings] = useState<SettingsData | null>(null);
+  const [savedSettings, setSavedSettings] = useState<SettingsData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState<{ intent: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -110,7 +105,7 @@ function Settings() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [savedSettings, settings]);
 
-  const fetchSettings = async (signal?: AbortSignal) => {
+  async function fetchSettings(signal?: AbortSignal) {
     setIsLoading(true);
     try {
       const loaded = await settingsApi.getAll(signal);
@@ -124,9 +119,9 @@ function Settings() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }
 
-  const saveSettings = async (section: keyof Settings) => {
+  const saveSettings = async (section: keyof SettingsData) => {
     if (!settings) return;
     
     setIsSaving(true);
@@ -164,7 +159,7 @@ function Settings() {
     }
   };
 
-  const updateSetting = (section: keyof Settings, field: string, value: any) => {
+  const updateSetting = (section: keyof SettingsData, field: string, value: unknown) => {
     if (!settings) return;
     
     setSettings({
@@ -176,7 +171,7 @@ function Settings() {
     });
   };
 
-  const onTabSelect = (event: any, data: any) => {
+  const onTabSelect = (_event: unknown, data: { value: unknown }) => {
     if (isSectionDirty(sectionForTab(activeTab)) &&
         !window.confirm('Discard unsaved changes in this section?')) {
       return;
@@ -185,23 +180,23 @@ function Settings() {
     setActiveTab(data.value as string);
   };
 
-  const sectionForTab = (tab: string): keyof Settings => {
+  const sectionForTab = (tab: string): keyof SettingsData => {
     if (tab === 'global') return 'global_settings';
     if (tab === 'dates') return 'important_dates';
     if (tab === 'branding') return 'dashboard';
-    return tab as keyof Settings;
+    return tab as keyof SettingsData;
   };
 
-  const isSectionDirty = (section: keyof Settings) =>
+  const isSectionDirty = (section: keyof SettingsData) =>
     Boolean(settings && savedSettings &&
       JSON.stringify(settings[section]) !== JSON.stringify(savedSettings[section]));
 
-  const cancelSection = (section: keyof Settings) => {
+  const cancelSection = (section: keyof SettingsData) => {
     if (!settings || !savedSettings) return;
-    setSettings({ ...settings, [section]: savedSettings[section] } as Settings);
+    setSettings({ ...settings, [section]: savedSettings[section] } as SettingsData);
   };
 
-  const isSectionValid = (section: keyof Settings) => {
+  const isSectionValid = (section: keyof SettingsData) => {
     if (!settings) return false;
     if (section === 'global_settings') {
       const { hearts_per_person_monthly_limit: monthly, hearts_per_person_weekly_limit: weekly } =
@@ -289,7 +284,7 @@ function Settings() {
                         type="number"
                         min={0}
                         value={settings.global_settings.hearts_per_person_weekly_limit?.toString() || ''}
-                        onChange={(e, data) => updateSetting('global_settings', 'hearts_per_person_weekly_limit', data.value ? parseInt(data.value) : null)}
+                        onChange={(_event, data) => updateSetting('global_settings', 'hearts_per_person_weekly_limit', data.value ? parseInt(data.value) : null)}
                         placeholder="No limit"
                         className={styles.inputField}
                       />
@@ -301,7 +296,7 @@ function Settings() {
                         type="number"
                         min={0}
                         value={settings.global_settings.hearts_per_person_monthly_limit?.toString() || ''}
-                        onChange={(e, data) => updateSetting('global_settings', 'hearts_per_person_monthly_limit', data.value ? parseInt(data.value) : null)}
+                        onChange={(_event, data) => updateSetting('global_settings', 'hearts_per_person_monthly_limit', data.value ? parseInt(data.value) : null)}
                         placeholder="No limit"
                         className={styles.inputField}
                       />
@@ -309,7 +304,7 @@ function Settings() {
                     <Switch
                       label="Enable self-balanced limit"
                       checked={settings.global_settings.self_balanced_limit_enabled}
-                      onChange={(e, data) => updateSetting('global_settings', 'self_balanced_limit_enabled', data.checked)}
+                      onChange={(_event, data) => updateSetting('global_settings', 'self_balanced_limit_enabled', data.checked)}
                     />
                   </div>
                 </Card>
@@ -320,7 +315,7 @@ function Settings() {
                     <Switch
                       label="Require reason for hearts"
                       checked={settings.global_settings.mandatory_reason}
-                      onChange={(e, data) => updateSetting('global_settings', 'mandatory_reason', data.checked)}
+                      onChange={(_event, data) => updateSetting('global_settings', 'mandatory_reason', data.checked)}
                     />
                     <div>
                       <Label htmlFor="timezone">Timezone</Label>
@@ -398,7 +393,7 @@ function Settings() {
                         id="security-contact"
                         type="email"
                         value={settings.permissions.security_contact || ''}
-                        onChange={(e, data) => updateSetting('permissions', 'security_contact', data.value)}
+                        onChange={(_event, data) => updateSetting('permissions', 'security_contact', data.value)}
                         placeholder="security@company.com"
                         className={styles.inputField}
                       />
@@ -409,7 +404,7 @@ function Settings() {
                         id="billing-contact"
                         type="email"
                         value={settings.permissions.billing_contact || ''}
-                        onChange={(e, data) => updateSetting('permissions', 'billing_contact', data.value)}
+                        onChange={(_event, data) => updateSetting('permissions', 'billing_contact', data.value)}
                         placeholder="billing@company.com"
                         className={styles.inputField}
                       />
@@ -441,17 +436,17 @@ function Settings() {
                     <Switch
                       label="Mute bot direct messages"
                       checked={settings.notifications.mute_bot_dms}
-                      onChange={(e, data) => updateSetting('notifications', 'mute_bot_dms', data.checked)}
+                      onChange={(_event, data) => updateSetting('notifications', 'mute_bot_dms', data.checked)}
                     />
                     <Switch
                       label="Send weekly summary to moderators"
                       checked={settings.notifications.weekly_summary_to_moderators}
-                      onChange={(e, data) => updateSetting('notifications', 'weekly_summary_to_moderators', data.checked)}
+                      onChange={(_event, data) => updateSetting('notifications', 'weekly_summary_to_moderators', data.checked)}
                     />
                     <Switch
                       label="Post leaderboard to Teams channel"
                       checked={settings.notifications.post_leaderboard_to_channel}
-                      onChange={(e, data) => updateSetting('notifications', 'post_leaderboard_to_channel', data.checked)}
+                      onChange={(_event, data) => updateSetting('notifications', 'post_leaderboard_to_channel', data.checked)}
                     />
                     {settings.notifications.post_leaderboard_to_channel && (
                       <div>
@@ -459,7 +454,7 @@ function Settings() {
                         <Input
                           id="channel-id"
                           value={settings.notifications.leaderboard_channel_id || ''}
-                          onChange={(e, data) => updateSetting('notifications', 'leaderboard_channel_id', data.value)}
+                          onChange={(_event, data) => updateSetting('notifications', 'leaderboard_channel_id', data.value)}
                           placeholder="Channel ID"
                           className={styles.inputField}
                         />
@@ -492,12 +487,12 @@ function Settings() {
                     <Switch
                       label="Enable birthday reminders"
                       checked={settings.important_dates.birthday_reminders}
-                      onChange={(e, data) => updateSetting('important_dates', 'birthday_reminders', data.checked)}
+                      onChange={(_event, data) => updateSetting('important_dates', 'birthday_reminders', data.checked)}
                     />
                     <Switch
                       label="Enable work anniversary reminders"
                       checked={settings.important_dates.work_anniversary_reminders}
-                      onChange={(e, data) => updateSetting('important_dates', 'work_anniversary_reminders', data.checked)}
+                      onChange={(_event, data) => updateSetting('important_dates', 'work_anniversary_reminders', data.checked)}
                     />
                     <div>
                       <Label htmlFor="reminder-timing">Reminder timing</Label>
@@ -515,7 +510,7 @@ function Settings() {
                     <Switch
                       label="Award hearts on special occasions"
                       checked={settings.important_dates.hearts_on_special_occasions}
-                      onChange={(e, data) => updateSetting('important_dates', 'hearts_on_special_occasions', data.checked)}
+                      onChange={(_event, data) => updateSetting('important_dates', 'hearts_on_special_occasions', data.checked)}
                     />
                   </div>
                 </Card>
@@ -557,17 +552,17 @@ function Settings() {
                     <Switch
                       label="Show granted hearts"
                       checked={settings.dashboard.show_granted_hearts}
-                      onChange={(e, data) => updateSetting('dashboard', 'show_granted_hearts', data.checked)}
+                      onChange={(_event, data) => updateSetting('dashboard', 'show_granted_hearts', data.checked)}
                     />
                     <Switch
                       label="Show latest hearts"
                       checked={settings.dashboard.show_latest_hearts}
-                      onChange={(e, data) => updateSetting('dashboard', 'show_latest_hearts', data.checked)}
+                      onChange={(_event, data) => updateSetting('dashboard', 'show_latest_hearts', data.checked)}
                     />
                     <Switch
                       label="Show leaderboard"
                       checked={settings.dashboard.show_leaderboard}
-                      onChange={(e, data) => updateSetting('dashboard', 'show_leaderboard', data.checked)}
+                      onChange={(_event, data) => updateSetting('dashboard', 'show_leaderboard', data.checked)}
                     />
                     <div>
                       <Label htmlFor="leaderboard-interval">Default leaderboard interval</Label>

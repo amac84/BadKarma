@@ -214,17 +214,17 @@ const Leaderboard: React.FC = () => {
                   gap: '16px'
                 }}>
                   <div>
-                    <Text size="large" weight="semibold">
+                    <Text size={500} weight="semibold">
                       {getTimeframeName(leaderboard.timeframe)} - Hearts {heartType === 'received' ? 'Received' : 'Given'}
                     </Text>
                     <br />
-                    <Text size="small" style={{ color: '#6b7280' }}>
+                    <Text size={200}>
                       {leaderboard.displayed_users} ranked of {leaderboard.total_eligible_users} eligible users
                     </Text>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <Heart24Regular style={{ color: '#e74c3c' }} />
-                    <Text size="small">
+                    <Text size={200}>
                       Total Hearts: {leaderboard.leaderboard.reduce((sum, entry) => sum + entry.heart_count, 0)}
                     </Text>
                   </div>
@@ -236,7 +236,7 @@ const Leaderboard: React.FC = () => {
             {leaderboard.leaderboard.filter((entry) => entry.heart_count > 0).length >= 3 && (
               <Card style={{ marginBottom: '24px' }}>
                 <div style={{ padding: '16px' }}>
-                  <Text size="large" weight="semibold" style={{ marginBottom: '16px' }}>
+                  <Text size={500} weight="semibold" style={{ marginBottom: '16px' }}>
                     🏆 Top 3 Champions
                   </Text>
                   <div style={{ 
@@ -295,7 +295,7 @@ const Leaderboard: React.FC = () => {
             {/* Full Rankings Table */}
             <Card>
               <div style={{ padding: '16px' }}>
-                <Text size="large" weight="semibold" style={{ marginBottom: '16px' }}>
+                <Text size={500} weight="semibold" style={{ marginBottom: '16px' }}>
                   Complete Rankings
                 </Text>
                 
@@ -349,7 +349,7 @@ const Leaderboard: React.FC = () => {
                             </Badge>
                           </TableCell>
                           <TableCell>
-                            <Text size="small" style={{ color: '#6b7280' }}>
+                            <Text size={200}>
                               {entry.email}
                             </Text>
                           </TableCell>
