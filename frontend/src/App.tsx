@@ -10,11 +10,15 @@ import Reports from './components/Reports';
 import Settings from './components/Settings';
 import LoadingSpinner from './components/LoadingSpinner';
 import Navigation from './components/Navigation';
+import { AppToastProvider } from './components/AppToastProvider';
+import GiveHeartDialog from './components/GiveHeartDialog';
 
 function App() {
   const [isTeamsInitialized, setIsTeamsInitialized] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [giveHeartOpen, setGiveHeartOpen] = useState(false);
+  const [feedVersion, setFeedVersion] = useState(0);
 
   useEffect(() => {
     const initializeTeams = async () => {
@@ -69,18 +73,33 @@ function App() {
 
   return (
     <FluentProvider theme={teamsLightTheme}>
-      <div style={{ minHeight: '100vh', backgroundColor: '#f3f2f1' }}>
-        <Router>
-          <Navigation />
-          <Routes>
-            <Route path="/" element={<Navigate to="/feed" replace />} />
-            <Route path="/feed" element={<Feed />} />
-            <Route path="/leaderboard" element={<Leaderboard />} />
-            <Route path="/reports" element={<Reports />} />
-            <Route path="/settings" element={<Settings />} />
-          </Routes>
-        </Router>
-      </div>
+      <AppToastProvider>
+        <div className="app-shell">
+          <Router>
+            <Navigation onGiveHeart={() => setGiveHeartOpen(true)} />
+            <Routes>
+              <Route path="/" element={<Navigate to="/feed" replace />} />
+              <Route
+                path="/feed"
+                element={
+                  <Feed
+                    onGiveHeart={() => setGiveHeartOpen(true)}
+                    refreshVersion={feedVersion}
+                  />
+                }
+              />
+              <Route path="/leaderboard" element={<Leaderboard />} />
+              <Route path="/reports" element={<Reports />} />
+              <Route path="/settings" element={<Settings />} />
+            </Routes>
+            <GiveHeartDialog
+              open={giveHeartOpen}
+              onOpenChange={setGiveHeartOpen}
+              onCreated={() => setFeedVersion((version) => version + 1)}
+            />
+          </Router>
+        </div>
+      </AppToastProvider>
     </FluentProvider>
   );
 }

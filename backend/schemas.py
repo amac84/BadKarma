@@ -41,8 +41,8 @@ class User(UserInDBBase): # User response model
 
 # HeartRecord Schemas
 class HeartRecordBase(BaseModel):
-    recipient_id: int
-    reason: Optional[str] = None
+    recipient_id: int = Field(gt=0)
+    reason: Optional[str] = Field(default=None, max_length=500)
     value: ValueEnum # Use the Enum directly
 
     @field_validator("value", mode="before")
@@ -58,8 +58,16 @@ class HeartRecordBase(BaseModel):
                     return member
         raise ValueError(f"Invalid value: '{v}'. Must be one of {', '.join([e.value for e in ValueEnum])}")
 
+    @field_validator("reason", mode="before")
+    @classmethod
+    def normalize_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
 class HeartRecordCreate(HeartRecordBase):
-    giver_id: int # Giver ID will likely come from authenticated user context in the future
+    giver_id: int = Field(gt=0)
 
 # Full HeartRecord schema definition
 class HeartRecord(HeartRecordBase):
@@ -68,6 +76,20 @@ class HeartRecord(HeartRecordBase):
     timestamp: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class HeartRecordFeed(HeartRecord):
+    giver_name: str
+    recipient_name: str
+
+
+class HeartRecordPage(BaseModel):
+    items: list[HeartRecordFeed]
+    total: int
+    skip: int
+    limit: int
+    has_more: bool
+
 
 UserInDBBase.model_rebuild()
 User.model_rebuild() 

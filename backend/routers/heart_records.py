@@ -1,11 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
 
-from backend import schemas
+from backend import models, schemas
 from backend.crud import heart_records as crud_heart_records
 from backend.crud import users as crud_users
 from backend.database import get_db
+from backend.routers import settings as settings_router
+from backend.utils.timeframes import TIMEFRAME_REGEX, get_date_range, normalize_timeframe
 
 router = APIRouter(
     prefix="/hearts",
@@ -15,6 +17,8 @@ router = APIRouter(
 
 @router.post("/", response_model=schemas.HeartRecord, status_code=status.HTTP_201_CREATED)
 async def create_new_heart_record(heart_record: schemas.HeartRecordCreate, db: AsyncSession = Depends(get_db)):
+    if settings_router.settings_storage["global"]["mandatory_reason"] and not heart_record.reason:
+        raise HTTPException(status_code=400, detail="A reason is required")
     # Validate giver_id and recipient_id exist
     giver = await crud_users.get_user(db, user_id=heart_record.giver_id)
     if not giver:
@@ -32,11 +36,45 @@ async def create_new_heart_record(heart_record: schemas.HeartRecordCreate, db: A
 
     return await crud_heart_records.create_heart_record(db=db, heart_record=heart_record)
 
-@router.get("/", response_model=List[schemas.HeartRecord])
-async def read_all_heart_records(skip: int = 0, limit: int = 100, db: AsyncSession = Depends(get_db)):
-    """Retrieve all heart records, paginated."""
-    heart_records_list = await crud_heart_records.get_all_heart_records(db, skip=skip, limit=limit)
-    return heart_records_list
+@router.get("/", response_model=schemas.HeartRecordPage)
+async def read_all_heart_records(
+    timeframe: str = Query("all", pattern=TIMEFRAME_REGEX),
+    value: models.ValueEnum | None = None,
+    giver_id: int | None = Query(default=None, gt=0),
+    recipient_id: int | None = Query(default=None, gt=0),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=25, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retrieve a filtered, paginated recognition feed."""
+    timeframe = normalize_timeframe(timeframe)
+    date_range = get_date_range(timeframe)
+    start_date, end_date = date_range if date_range else (None, None)
+    records, total = await crud_heart_records.get_heart_records_page(
+        db,
+        skip=skip,
+        limit=limit,
+        value=value,
+        giver_id=giver_id,
+        recipient_id=recipient_id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    items = [
+        schemas.HeartRecordFeed(
+            **schemas.HeartRecord.model_validate(record).model_dump(),
+            giver_name=record.giver.name,
+            recipient_name=record.recipient.name,
+        )
+        for record in records
+    ]
+    return schemas.HeartRecordPage(
+        items=items,
+        total=total,
+        skip=skip,
+        limit=limit,
+        has_more=skip + len(items) < total,
+    )
 
 # Static path segments must be registered before dynamic "/{heart_record_id}"
 # or requests like /hearts/user/1 are incorrectly captured as IDs.

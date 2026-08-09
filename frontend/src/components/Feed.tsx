@@ -1,122 +1,72 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Card, 
-  CardHeader,
-  Spinner,
-  Text,
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Avatar,
+  Badge,
   Button,
+  Card,
   Dropdown,
   Option,
-  Badge,
-  makeStyles
+  Spinner,
+  Text,
 } from '@fluentui/react-components';
-import { ArrowClockwise24Regular, Heart24Regular } from '@fluentui/react-icons';
-import { API_BASE_URL } from '../config';
+import { Add24Regular, ArrowClockwise24Regular, Heart24Regular } from '@fluentui/react-icons';
 
-interface HeartRecord {
-  id: number;
-  giver_id: number;
-  recipient_id: number;
-  timestamp: string;
-  reason: string;
-  value: 'Ownership' | 'Kaizen' | 'Support' | 'Mastery';
-  giver_name?: string;
-  recipient_name?: string;
+import { errorMessage } from '../api/client';
+import { heartsApi } from '../api/hearts';
+import type { HeartRecord, HeartValue, Timeframe } from '../api/types';
+import { EmptyState, InlineError, PageSkeleton, RefreshIndicator } from './AsyncState';
+
+interface FeedProps {
+  onGiveHeart: () => void;
+  refreshVersion: number;
 }
 
-interface User {
-  id: number;
-  name: string;
-  email: string;
-  team: string;
-}
+const PAGE_SIZE = 20;
 
-const Feed: React.FC = () => {
+const Feed = ({ onGiveHeart, refreshVersion }: FeedProps) => {
   const [hearts, setHearts] = useState<HeartRecord[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [timeFilter, setTimeFilter] = useState('all');
-  const [valueFilter, setValueFilter] = useState('all');
+  const [timeFilter, setTimeFilter] = useState<Timeframe>('all');
+  const [valueFilter, setValueFilter] = useState<HeartValue | 'all'>('all');
 
-  const loadData = async () => {
+  const loadData = useCallback(async (
+    skip = 0,
+    append = false,
+    signal?: AbortSignal,
+  ) => {
+    if (append) setLoadingMore(true);
+    else setRefreshing(true);
     try {
-      setLoading(true);
-      
-      // Load users and hearts in parallel
-      const [usersResponse, heartsResponse] = await Promise.all([
-        fetch(`${API_BASE_URL}/users/`).then(res => res.json()),
-        fetch(`${API_BASE_URL}/hearts/`).then(res => res.json())
-      ]);
-
-      const usersData = usersResponse;
-      const heartsData = heartsResponse;
-
-      // Create a map for quick user lookup
-      const userMap = new Map<number, User>();
-      usersData.forEach((user: User) => {
-        userMap.set(user.id, user);
-      });
-
-      // Enrich hearts with user names
-      const enrichedHearts = heartsData.map((heart: HeartRecord) => ({
-        ...heart,
-        giver_name: userMap.get(heart.giver_id)?.name || 'Unknown',
-        recipient_name: userMap.get(heart.recipient_id)?.name || 'Unknown'
-      }));
-
-      // Sort by timestamp (newest first)
-      enrichedHearts.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-
-      setUsers(usersData);
-      setHearts(enrichedHearts);
+      const page = await heartsApi.list({
+        timeframe: timeFilter,
+        value: valueFilter,
+        skip,
+        limit: PAGE_SIZE,
+      }, signal);
+      setHearts((current) => append ? [...current, ...page.items] : page.items);
+      setTotal(page.total);
+      setHasMore(page.has_more);
       setError(null);
-    } catch (err) {
-      console.error('Failed to load data:', err);
-      setError('Failed to load heart records. Please try again.');
+    } catch (loadError) {
+      if (loadError instanceof Error && loadError.name === 'AbortError') return;
+      setError(errorMessage(loadError));
     } finally {
       setLoading(false);
+      setRefreshing(false);
+      setLoadingMore(false);
     }
-  };
+  }, [timeFilter, valueFilter]);
 
   useEffect(() => {
-    loadData();
-  }, []);
-
-  const filteredHearts = hearts.filter(heart => {
-    // Time filter
-    if (timeFilter !== 'all') {
-      const now = new Date();
-      const heartDate = new Date(heart.timestamp);
-      const daysDiff = (now.getTime() - heartDate.getTime()) / (1000 * 3600 * 24);
-
-      switch (timeFilter) {
-        case '1w':
-          if (daysDiff > 7) return false;
-          break;
-        case '4w':
-          if (daysDiff > 28) return false;
-          break;
-        case 'QTD':
-        case 'qtd':
-          const currentQuarter = Math.floor(now.getMonth() / 3);
-          const heartQuarter = Math.floor(heartDate.getMonth() / 3);
-          if (heartDate.getFullYear() !== now.getFullYear() || heartQuarter !== currentQuarter) return false;
-          break;
-        case 'YTD':
-        case 'ytd':
-          if (heartDate.getFullYear() !== now.getFullYear()) return false;
-          break;
-      }
-    }
-
-    // Value filter
-    if (valueFilter !== 'all' && heart.value !== valueFilter) {
-      return false;
-    }
-
-    return true;
-  });
+    const controller = new AbortController();
+    void loadData(0, false, controller.signal);
+    return () => controller.abort();
+  }, [loadData, refreshVersion]);
 
   const formatTimestamp = (timestamp: string) => {
     const date = new Date(timestamp);
@@ -141,16 +91,7 @@ const Feed: React.FC = () => {
     return `value-badge value-${value.toLowerCase()}`;
   };
 
-  if (loading) {
-    return (
-      <div className="teams-container">
-        <div className="loading-container">
-          <Spinner size="large" />
-          <Text>Loading heart feed...</Text>
-        </div>
-      </div>
-    );
-  }
+  if (loading && hearts.length === 0) return <PageSkeleton label="Loading heart feed" />;
 
   return (
     <div className="teams-container">
@@ -165,18 +106,15 @@ const Feed: React.FC = () => {
           </p>
         </div>
 
-        {/* Filters and Controls */}
-        <div style={{ 
-          display: 'flex', 
-          gap: '16px', 
-          marginBottom: '24px', 
-          alignItems: 'center',
-          flexWrap: 'wrap' 
-        }}>
+        <div className="page-toolbar" aria-label="Feed controls">
+          <Button appearance="primary" icon={<Add24Regular />} onClick={onGiveHeart}>
+            Give a Heart
+          </Button>
           <Dropdown 
             value={timeFilter}
-            onOptionSelect={(_, data) => setTimeFilter(data.optionValue || 'all')}
-            style={{ minWidth: '120px' }}
+            selectedOptions={[timeFilter]}
+            aria-label="Filter by timeframe"
+            onOptionSelect={(_, data) => setTimeFilter((data.optionValue || 'all') as Timeframe)}
           >
             <Option value="all">All Time</Option>
             <Option value="1w">Last Week</Option>
@@ -187,8 +125,11 @@ const Feed: React.FC = () => {
 
           <Dropdown 
             value={valueFilter}
-            onOptionSelect={(_, data) => setValueFilter(data.optionValue || 'all')}
-            style={{ minWidth: '120px' }}
+            selectedOptions={[valueFilter]}
+            aria-label="Filter by Treewalk value"
+            onOptionSelect={(_, data) =>
+              setValueFilter((data.optionValue || 'all') as HeartValue | 'all')
+            }
           >
             <Option value="all">All Values</Option>
             <Option value="Ownership">Ownership</Option>
@@ -199,87 +140,74 @@ const Feed: React.FC = () => {
 
           <Button 
             icon={<ArrowClockwise24Regular />}
-            onClick={loadData}
-            disabled={loading}
+            onClick={() => void loadData()}
+            disabled={refreshing}
           >
             Refresh
           </Button>
+          <RefreshIndicator active={refreshing} />
         </div>
 
-        {error && (
-          <div style={{ 
-            padding: '16px', 
-            backgroundColor: '#fef2f2', 
-            border: '1px solid #fecaca',
-            borderRadius: '8px', 
-            color: '#dc2626',
-            marginBottom: '24px'
-          }}>
-            {error}
-          </div>
-        )}
+        {error && hearts.length === 0 && <InlineError message={error} onRetry={() => void loadData()} />}
+        {error && hearts.length > 0 && <Text role="alert">{error}</Text>}
 
-        {/* Heart Records */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {filteredHearts.length === 0 ? (
-            <Card>
-              <div style={{ textAlign: 'center', padding: '40px' }}>
-                <Heart24Regular style={{ fontSize: '48px', color: '#d1d5db', marginBottom: '16px' }} />
-                <Text size="large">No heart records found</Text>
-                <br />
-                <Text size="small" style={{ color: '#6b7280' }}>
-                  {timeFilter !== 'all' || valueFilter !== 'all' 
-                    ? 'Try adjusting your filters or check back later'
-                    : 'Start recognizing your teammates to see records here!'
-                  }
-                </Text>
-              </div>
-            </Card>
+        <div className="recognition-list">
+          {hearts.length === 0 && !error ? (
+            <EmptyState
+              icon={<Heart24Regular fontSize={48} />}
+              title="No recognitions found"
+              description={
+                timeFilter !== 'all' || valueFilter !== 'all'
+                  ? 'Clear the filters to see more recognitions.'
+                  : 'Recognize a teammate to start the feed.'
+              }
+              action={
+                timeFilter !== 'all' || valueFilter !== 'all' ? (
+                  <Button onClick={() => {
+                    setTimeFilter('all');
+                    setValueFilter('all');
+                  }}>Clear filters</Button>
+                ) : (
+                  <Button appearance="primary" onClick={onGiveHeart}>Give a Heart</Button>
+                )
+              }
+            />
           ) : (
-            filteredHearts.map((heart) => (
-              <Card key={heart.id}>
-                <CardHeader
-                  header={
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', width: '100%' }}>
-                      <span className="heart-emoji">❤️</span>
-                      <div style={{ flex: 1 }}>
-                        <Text weight="semibold">
-                          {heart.giver_name} → {heart.recipient_name}
-                        </Text>
-                      </div>
-                      <span className={getValueBadgeClass(heart.value)}>
-                        {heart.value}
-                      </span>
-                      <Text size="small" style={{ color: '#6b7280' }}>
-                        {formatTimestamp(heart.timestamp)}
-                      </Text>
-                    </div>
-                  }
-                />
-                <div style={{ padding: '16px' }}>
-                  <Text style={{ fontStyle: 'italic', color: '#374151' }}>
-                    "{heart.reason}"
-                  </Text>
+            hearts.map((heart) => (
+              <Card key={heart.id} className="recognition-card">
+                <div className="recognition-card-header">
+                  <Avatar name={heart.recipient_name} />
+                  <div className="recognition-card-title">
+                    <Text weight="semibold">
+                      {heart.giver_name} recognized {heart.recipient_name}
+                    </Text>
+                    <Text
+                      size={200}
+                      title={new Date(heart.timestamp).toLocaleString()}
+                    >
+                      {formatTimestamp(heart.timestamp)}
+                    </Text>
+                  </div>
+                  <Badge className={getValueBadgeClass(heart.value)}>{heart.value}</Badge>
                 </div>
+                {heart.reason && <Text className="recognition-reason">{heart.reason}</Text>}
               </Card>
             ))
           )}
         </div>
 
-        {/* Stats Summary */}
-        {filteredHearts.length > 0 && (
-          <div style={{ 
-            marginTop: '32px', 
-            padding: '16px', 
-            backgroundColor: '#f9fafb',
-            borderRadius: '8px',
-            textAlign: 'center'
-          }}>
-            <Text size="small" style={{ color: '#6b7280' }}>
-              Showing {filteredHearts.length} heart{filteredHearts.length === 1 ? '' : 's'} 
-              {timeFilter !== 'all' && ` from ${timeFilter.toUpperCase()}`}
-              {valueFilter !== 'all' && ` with ${valueFilter} value`}
-            </Text>
+        {hearts.length > 0 && (
+          <div className="load-more">
+            <Text size={200}>Showing {hearts.length} of {total} recognitions</Text>
+            {hasMore && (
+              <Button
+                onClick={() => void loadData(hearts.length, true)}
+                disabled={loadingMore}
+                icon={loadingMore ? <Spinner size="tiny" /> : undefined}
+              >
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -287,4 +215,4 @@ const Feed: React.FC = () => {
   );
 };
 
-export default Feed; 
+export default Feed;
