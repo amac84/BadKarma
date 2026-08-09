@@ -144,10 +144,18 @@ pip install package_name  # without venv activation
 ## API Endpoints
 
 - `GET /api/users/` - List all users
-- `GET /api/hearts/` - List all heart records
+- `GET /api/hearts/` - Paginated recognition feed with timeframe, value, giver, and recipient filters
 - `POST /api/hearts/` - Create new heart record
-- `GET /api/leaderboard/` - Get rankings with filtering
+- `GET /api/leaderboard/` - Get tied rankings with timeframe, team, and department filters
+- `GET /api/reports/team-profiles` - Paginated, sortable team engagement profiles
 - `POST /api/teams/messages` - Process Teams bot messages
+
+## Current UX limitations
+
+- Until Teams/Azure AD identity mapping is complete, the Give Heart dialog asks the user
+  to select both the giver and recipient. The backend still validates that they differ.
+- Settings are currently stored in backend process memory. They can reset whenever the
+  server restarts; the Settings page displays this limitation.
 
 ## Development Commands
 

@@ -1,8 +1,10 @@
-from fastapi import FastAPI
+import logging
 from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.database import init_db, engine, Base
+from backend.database import init_db
 from backend.routers import users as users_router
 from backend.routers import heart_records as heart_records_router
 from backend.routers import teams_bot as teams_bot_router
@@ -10,15 +12,15 @@ from backend.routers import leaderboard as leaderboard_router
 from backend.routers import reports as reports_router
 from backend.routers import settings as settings_router
 
+logger = logging.getLogger(__name__)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # On startup
-    print("Application startup...")
-    await init_db() # Create database tables
-    print("Database tables initialized.")
+    logger.info("Application startup")
+    await init_db()
+    logger.info("Database tables initialized")
     yield
-    # On shutdown (if needed)
-    print("Application shutdown...")
+    logger.info("Application shutdown")
 
 app = FastAPI(
     title="Treewalk ❤️ Recognition System API",

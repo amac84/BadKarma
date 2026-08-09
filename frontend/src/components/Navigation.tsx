@@ -3,40 +3,45 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import {
   TabList,
   Tab,
+  Button,
   makeStyles,
-  Text
+  Text,
+  tokens,
 } from '@fluentui/react-components';
 import {
   Heart24Regular,
   Trophy24Regular,
   ChartMultiple24Regular,
-  Settings24Regular
+  Settings24Regular,
+  Add24Regular,
 } from '@fluentui/react-icons';
 
 const useStyles = makeStyles({
   container: {
-    backgroundColor: '#ffffff',
-    borderBottom: '1px solid #e1e1e1',
+    backgroundColor: tokens.colorNeutralBackground1,
+    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     padding: '16px 20px',
     marginBottom: '0'
   },
   header: {
     display: 'flex',
     alignItems: 'center',
+    gap: '8px',
     marginBottom: '16px'
   },
   title: {
     fontSize: '24px',
     fontWeight: '600',
-    color: '#323130',
-    marginLeft: '8px'
+    color: tokens.colorNeutralForeground1,
+    flexGrow: 1,
   },
   tabList: {
-    width: '100%'
+    width: '100%',
+    overflowX: 'auto',
   }
 });
 
-const Navigation: React.FC = () => {
+const Navigation: React.FC<{ onGiveHeart: () => void }> = ({ onGiveHeart }) => {
   const styles = useStyles();
   const navigate = useNavigate();
   const location = useLocation();
@@ -49,16 +54,24 @@ const Navigation: React.FC = () => {
     return 'feed';
   };
 
-  const handleTabSelect = (event: any, data: any) => {
+  const handleTabSelect = (_event: unknown, data: { value: unknown }) => {
     const tabValue = data.value;
     navigate(`/${tabValue}`);
   };
 
   return (
-    <div className={styles.container}>
+    <header className={styles.container}>
       <div className={styles.header}>
         <span style={{ fontSize: '24px' }}>❤️</span>
         <Text className={styles.title}>Treewalk Recognition System</Text>
+        <Button
+          appearance="primary"
+          icon={<Add24Regular />}
+          onClick={onGiveHeart}
+          className="nav-give-heart"
+        >
+          Give a Heart
+        </Button>
       </div>
       
       <TabList 
@@ -79,7 +92,7 @@ const Navigation: React.FC = () => {
           Settings
         </Tab>
       </TabList>
-    </div>
+    </header>
   );
 };
 

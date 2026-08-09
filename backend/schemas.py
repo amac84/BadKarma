@@ -1,13 +1,11 @@
-from pydantic import BaseModel, EmailStr, ConfigDict, field_validator
-from typing import Optional, List
+from __future__ import annotations
+
+from pydantic import BaseModel, EmailStr, ConfigDict, Field, field_validator
+from typing import Optional
 from datetime import datetime
 
 # Import the Enum for use in HeartRecord schemas
 from backend.models import ValueEnum
-
-# Forward declaration for circular dependencies between User and HeartRecord
-class HeartRecord(BaseModel): # Basic forward declaration
-    pass 
 
 # User Schemas
 class UserBase(BaseModel):
@@ -33,8 +31,8 @@ class UserSimple(UserBase): # For simpler response, e.g., after creation
 
 class UserInDBBase(UserBase):
     id: int
-    hearts_given: List[HeartRecord] = [] 
-    hearts_received: List[HeartRecord] = []
+    hearts_given: list["HeartRecord"] = Field(default_factory=list)
+    hearts_received: list["HeartRecord"] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -43,8 +41,8 @@ class User(UserInDBBase): # User response model
 
 # HeartRecord Schemas
 class HeartRecordBase(BaseModel):
-    recipient_id: int
-    reason: Optional[str] = None
+    recipient_id: int = Field(gt=0)
+    reason: Optional[str] = Field(default=None, max_length=500)
     value: ValueEnum # Use the Enum directly
 
     @field_validator("value", mode="before")
@@ -60,23 +58,38 @@ class HeartRecordBase(BaseModel):
                     return member
         raise ValueError(f"Invalid value: '{v}'. Must be one of {', '.join([e.value for e in ValueEnum])}")
 
+    @field_validator("reason", mode="before")
+    @classmethod
+    def normalize_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
 class HeartRecordCreate(HeartRecordBase):
-    giver_id: int # Giver ID will likely come from authenticated user context in the future
+    giver_id: int = Field(gt=0)
 
 # Full HeartRecord schema definition
-class HeartRecord(HeartRecordBase): # This overwrites the forward declaration
+class HeartRecord(HeartRecordBase):
     id: int
     giver_id: int
     timestamp: datetime
-    # To include full User objects for giver/recipient, we'd need another forward ref for User
-    # For now, IDs are in HeartRecordBase and HeartRecordCreate. Full user objects can be a later enhancement.
-    # giver: Optional[User] = None # Example if we wanted to nest User here
-    # recipient: Optional[User] = None # Example if we wanted to nest User here
 
     model_config = ConfigDict(from_attributes=True)
 
-# Update User's List types to use the now fully defined HeartRecord
-UserInDBBase.model_fields['hearts_given'].rebuild_annotation()
-UserInDBBase.model_fields['hearts_received'].rebuild_annotation()
 
-# Value Schemas are no longer needed as Values are a fixed Enum. 
+class HeartRecordFeed(HeartRecord):
+    giver_name: str
+    recipient_name: str
+
+
+class HeartRecordPage(BaseModel):
+    items: list[HeartRecordFeed]
+    total: int
+    skip: int
+    limit: int
+    has_more: bool
+
+
+UserInDBBase.model_rebuild()
+User.model_rebuild() 

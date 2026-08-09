@@ -1,12 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import select
 from typing import Optional, Dict, List
-from datetime import datetime
 from backend.database import get_db
 from backend.models import User
-from pydantic import BaseModel, Field
-import json
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 router = APIRouter(
     prefix="/settings",
@@ -16,8 +14,8 @@ router = APIRouter(
 
 # Pydantic models for settings
 class GlobalSettings(BaseModel):
-    hearts_per_person_weekly_limit: Optional[int] = Field(None, description="Weekly limit of hearts per person")
-    hearts_per_person_monthly_limit: Optional[int] = Field(None, description="Monthly limit of hearts per person")
+    hearts_per_person_weekly_limit: Optional[int] = Field(None, ge=0, description="Weekly limit of hearts per person")
+    hearts_per_person_monthly_limit: Optional[int] = Field(None, ge=0, description="Monthly limit of hearts per person")
     self_balanced_limit_enabled: bool = Field(False, description="Enable dynamic cap based on hearts received")
     mandatory_reason: bool = Field(True, description="Require reason for heart giving")
     timezone: str = Field("UTC", description="System timezone")
@@ -27,14 +25,20 @@ class PermissionSettings(BaseModel):
     who_can_edit_roles: str = Field("admins", pattern="^(admins)$")
     who_can_view_leaderboard: str = Field("everyone", pattern="^(everyone|admins)$")
     specific_roles_for_hearts: Optional[List[str]] = Field(None, description="Specific roles that can give hearts")
-    security_contact: Optional[str] = Field(None, description="Security contact email")
-    billing_contact: Optional[str] = Field(None, description="Billing contact email")
+    security_contact: Optional[EmailStr] = Field(None, description="Security contact email")
+    billing_contact: Optional[EmailStr] = Field(None, description="Billing contact email")
 
 class NotificationSettings(BaseModel):
     mute_bot_dms: bool = Field(False, description="Mute bot direct messages")
     weekly_summary_to_moderators: bool = Field(True, description="Send weekly summary to moderators")
     post_leaderboard_to_channel: bool = Field(True, description="Post leaderboard to Teams channel")
     leaderboard_channel_id: Optional[str] = Field(None, description="Teams channel ID for leaderboard posts")
+
+    @model_validator(mode="after")
+    def require_channel_when_posting(self):
+        if self.post_leaderboard_to_channel and not self.leaderboard_channel_id:
+            raise ValueError("A leaderboard channel ID is required when channel posting is enabled")
+        return self
 
 class ImportantDatesSettings(BaseModel):
     birthday_reminders: bool = Field(True, description="Enable birthday reminders")
@@ -56,44 +60,47 @@ class AllSettings(BaseModel):
     important_dates: ImportantDatesSettings
     dashboard: DashboardSettings
 
-# In-memory storage for settings (in production, use database or config service)
-# This is a simplified implementation for demo purposes
-settings_storage: Dict[str, dict] = {
-    "global": {
-        "hearts_per_person_weekly_limit": None,
-        "hearts_per_person_monthly_limit": None,
-        "self_balanced_limit_enabled": False,
-        "mandatory_reason": True,
-        "timezone": "UTC"
-    },
-    "permissions": {
-        "who_can_give_hearts": "everyone",
-        "who_can_edit_roles": "admins",
-        "who_can_view_leaderboard": "everyone",
-        "specific_roles_for_hearts": None,
-        "security_contact": None,
-        "billing_contact": None
-    },
-    "notifications": {
-        "mute_bot_dms": False,
-        "weekly_summary_to_moderators": True,
-        "post_leaderboard_to_channel": True,
-        "leaderboard_channel_id": None
-    },
-    "important_dates": {
-        "birthday_reminders": True,
-        "work_anniversary_reminders": True,
-        "reminder_timing": "on_day",
-        "hearts_on_special_occasions": False
-    },
-    "dashboard": {
-        "dashboard_visibility": "team-wide",
-        "show_granted_hearts": True,
-        "show_latest_hearts": True,
-        "show_leaderboard": True,
-        "default_leaderboard_interval": "4w"
+def _default_settings_storage() -> Dict[str, dict]:
+    return {
+        "global": {
+            "hearts_per_person_weekly_limit": None,
+            "hearts_per_person_monthly_limit": None,
+            "self_balanced_limit_enabled": False,
+            "mandatory_reason": True,
+            "timezone": "UTC",
+        },
+        "permissions": {
+            "who_can_give_hearts": "everyone",
+            "who_can_edit_roles": "admins",
+            "who_can_view_leaderboard": "everyone",
+            "specific_roles_for_hearts": None,
+            "security_contact": None,
+            "billing_contact": None,
+        },
+        "notifications": {
+            "mute_bot_dms": False,
+            "weekly_summary_to_moderators": True,
+            "post_leaderboard_to_channel": False,
+            "leaderboard_channel_id": None,
+        },
+        "important_dates": {
+            "birthday_reminders": True,
+            "work_anniversary_reminders": True,
+            "reminder_timing": "on_day",
+            "hearts_on_special_occasions": False,
+        },
+        "dashboard": {
+            "dashboard_visibility": "team-wide",
+            "show_granted_hearts": True,
+            "show_latest_hearts": True,
+            "show_leaderboard": True,
+            "default_leaderboard_interval": "4w",
+        },
     }
-}
+
+
+# In-memory storage for settings (in production, use database or config service)
+settings_storage: Dict[str, dict] = _default_settings_storage()
 
 @router.get("/all")
 async def get_all_settings():
@@ -114,7 +121,7 @@ async def get_global_settings():
 @router.put("/global")
 async def update_global_settings(settings: GlobalSettings):
     """Update global settings"""
-    settings_storage["global"].update(settings.dict(exclude_unset=True))
+    settings_storage["global"].update(settings.model_dump(exclude_unset=True))
     return {"message": "Global settings updated successfully", "settings": settings_storage["global"]}
 
 @router.get("/permissions")
@@ -125,7 +132,7 @@ async def get_permission_settings():
 @router.put("/permissions")
 async def update_permission_settings(settings: PermissionSettings):
     """Update permission settings"""
-    settings_storage["permissions"].update(settings.dict(exclude_unset=True))
+    settings_storage["permissions"].update(settings.model_dump(exclude_unset=True))
     return {"message": "Permission settings updated successfully", "settings": settings_storage["permissions"]}
 
 @router.get("/notifications")
@@ -136,7 +143,7 @@ async def get_notification_settings():
 @router.put("/notifications")
 async def update_notification_settings(settings: NotificationSettings):
     """Update notification settings"""
-    settings_storage["notifications"].update(settings.dict(exclude_unset=True))
+    settings_storage["notifications"].update(settings.model_dump(exclude_unset=True))
     return {"message": "Notification settings updated successfully", "settings": settings_storage["notifications"]}
 
 @router.get("/important-dates")
@@ -147,7 +154,7 @@ async def get_important_dates_settings():
 @router.put("/important-dates")
 async def update_important_dates_settings(settings: ImportantDatesSettings):
     """Update important dates settings"""
-    settings_storage["important_dates"].update(settings.dict(exclude_unset=True))
+    settings_storage["important_dates"].update(settings.model_dump(exclude_unset=True))
     return {"message": "Important dates settings updated successfully", "settings": settings_storage["important_dates"]}
 
 @router.get("/dashboard")
@@ -158,13 +165,18 @@ async def get_dashboard_settings():
 @router.put("/dashboard")
 async def update_dashboard_settings(settings: DashboardSettings):
     """Update dashboard settings"""
-    settings_storage["dashboard"].update(settings.dict(exclude_unset=True))
+    settings_storage["dashboard"].update(settings.model_dump(exclude_unset=True))
     return {"message": "Dashboard settings updated successfully", "settings": settings_storage["dashboard"]}
 
 @router.get("/departments")
 async def get_departments(db: AsyncSession = Depends(get_db)):
     """Get all unique departments"""
-    query = select(User.department).distinct().where(User.department.isnot(None))
+    query = (
+        select(User.department)
+        .distinct()
+        .where(User.department.isnot(None))
+        .order_by(User.department)
+    )
     result = await db.execute(query)
     departments = [row[0] for row in result.all()]
     return {"departments": departments}
@@ -172,7 +184,7 @@ async def get_departments(db: AsyncSession = Depends(get_db)):
 @router.get("/teams")
 async def get_teams(db: AsyncSession = Depends(get_db)):
     """Get all unique teams"""
-    query = select(User.team).distinct().where(User.team.isnot(None))
+    query = select(User.team).distinct().where(User.team.isnot(None)).order_by(User.team)
     result = await db.execute(query)
     teams = [row[0] for row in result.all()]
     return {"teams": teams}
@@ -180,7 +192,7 @@ async def get_teams(db: AsyncSession = Depends(get_db)):
 @router.get("/roles")
 async def get_roles(db: AsyncSession = Depends(get_db)):
     """Get all unique roles"""
-    query = select(User.role).distinct().where(User.role.isnot(None))
+    query = select(User.role).distinct().where(User.role.isnot(None)).order_by(User.role)
     result = await db.execute(query)
     roles = [row[0] for row in result.all()]
     return {"roles": roles}
@@ -189,40 +201,5 @@ async def get_roles(db: AsyncSession = Depends(get_db)):
 async def reset_settings_to_defaults():
     """Reset all settings to defaults"""
     global settings_storage
-    settings_storage = {
-        "global": {
-            "hearts_per_person_weekly_limit": None,
-            "hearts_per_person_monthly_limit": None,
-            "self_balanced_limit_enabled": False,
-            "mandatory_reason": True,
-            "timezone": "UTC"
-        },
-        "permissions": {
-            "who_can_give_hearts": "everyone",
-            "who_can_edit_roles": "admins",
-            "who_can_view_leaderboard": "everyone",
-            "specific_roles_for_hearts": None,
-            "security_contact": None,
-            "billing_contact": None
-        },
-        "notifications": {
-            "mute_bot_dms": False,
-            "weekly_summary_to_moderators": True,
-            "post_leaderboard_to_channel": True,
-            "leaderboard_channel_id": None
-        },
-        "important_dates": {
-            "birthday_reminders": True,
-            "work_anniversary_reminders": True,
-            "reminder_timing": "on_day",
-            "hearts_on_special_occasions": False
-        },
-        "dashboard": {
-            "dashboard_visibility": "team-wide",
-            "show_granted_hearts": True,
-            "show_latest_hearts": True,
-            "show_leaderboard": True,
-            "default_leaderboard_interval": "4w"
-        }
-    }
+    settings_storage = _default_settings_storage()
     return {"message": "Settings reset to defaults successfully"} 
